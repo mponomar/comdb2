@@ -161,10 +161,12 @@ wait ${snap_pid[1]} ${snap_pid[2]}
 for k in 1 2; do
 	echo "--- snapshot $k on $r"
 	cat $TMPDIR/rep$k.out
-	# the only allowed outcome: the read after publication fails as schema changed
+	# the only allowed outcome: every read returns g as of the snapshot start,
+	# on its old files (snap_catalog.c), never a partial table and never an
+	# error; snapshot 1 read before the publication and after, snapshot 2 only after
 	grep -E "^[0-9]+	" $TMPDIR/rep$k.out | grep -v "^$N	$SUM$" && fail "snapshot $k on replicant $r read a partial table"
-	grep -q "table \"g\" was schema changed" $TMPDIR/rep$k.out || fail "snapshot $k on replicant $r did not fail as schema changed"
-	[[ $(grep -c "^\[select .*\] failed with rc" $TMPDIR/rep$k.out) == 1 ]] || fail "snapshot $k on replicant $r: expected exactly one failed read"
+	[[ $(grep -c "^$N	$SUM$" $TMPDIR/rep$k.out) == $((3 - k)) ]] || fail "snapshot $k on replicant $r did not read g as of its start"
+	grep -q "failed with rc" $TMPDIR/rep$k.out && fail "snapshot $k on replicant $r: a read failed"
 done
 check_nodes g
 
@@ -238,12 +240,11 @@ printf '%s\n' "select count(*), sum(j) from f" "commit" >&9
 exec 9>&-
 wait $snap_pid
 cat "$out"
-# the only allowed outcome: the first read saw the whole table, the read after
-# publication failed as schema changed (not a partial table, not some other error)
-[[ $(grep -c "^$N	$SUM$" "$out") == 1 ]] || fail "the old snapshot's first read did not return the table"
+# the only allowed outcome: both reads, before and after the publication,
+# return f as of the snapshot start (not a partial table, not an error)
 grep -E "^[0-9]+	" "$out" | grep -v "^$N	$SUM$" && fail "snapshot on the old master read a partial table"
-grep -q "table \"f\" was schema changed" "$out" || fail "the old snapshot's read after publication did not fail as schema changed"
-[[ $(grep -c "^\[select .*\] failed with rc" "$out") == 1 ]] || fail "the old snapshot: expected exactly one failed read"
+[[ $(grep -c "^$N	$SUM$" "$out") == 2 ]] || fail "the old snapshot did not read f as of its start, before and after the publication"
+grep -q "failed with rc" "$out" && fail "the old snapshot: a read failed"
 # and the old master itself is fine: it answers, and a fresh snapshot reads the table
 [[ "$(on $m "select 1")" == "1" ]] || fail "$m does not answer"
 echo "old master $m, new master $(master)"

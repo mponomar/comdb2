@@ -524,14 +524,17 @@ static int prepare_timepart_retention(bpfunc_t *tp)
 static int exec_set_skipscan(void *tran, bpfunc_t *func, struct errstat *err)
 {
     BpfuncAnalyzeCoverage *cov_f = func->arg->an_cov;
+    int bdberr = 0;
     int rc;
 
     if (cov_f->newvalue == 1) //enable skipscan means clear llmeta entry
-        rc = bdb_clear_table_parameter(tran, cov_f->tablename, "disableskipscan");
+        rc = bdb_clear_table_parameter(tran, cov_f->tablename, "disableskipscan", &bdberr);
     else {
         const char *value = "true";
-        rc = bdb_set_table_parameter(tran, cov_f->tablename, "disableskipscan", value);
+        rc = bdb_set_table_parameter(tran, cov_f->tablename, "disableskipscan", value, &bdberr);
     }
+    if (rc && bdberr == BDBERR_DEADLOCK)
+        return RC_INTERNAL_RETRY;
     if (rc)
         errstat_set_rcstrf(err, rc, "%s failed", __func__);
     return rc;

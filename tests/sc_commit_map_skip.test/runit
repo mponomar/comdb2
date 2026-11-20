@@ -202,8 +202,9 @@ delta=$(($(entries) - before))
 
 echo "=== a snapshot taken while the replacement is unpublished"
 # Hold the rebuild after conversion, start a snapshot, publish, read again.
-# Without the skip the snapshot reads the rows as before.  With it, it must
-# fail as schema changed instead of returning a replacement it cannot unroll.
+# The snapshot reads the table as of its start (snap_catalog.c), on the old
+# files, never the replacement: with or without the skip it reads the rows as
+# before, never the replacement it cannot unroll.
 publication_window() {
 	local tbl=$1 on=$2 v
 	skip $on
@@ -230,11 +231,8 @@ publication_window() {
 	exec 9>&-
 	wait $snap_pid
 	grep -q "^0$" "$out" && { cat "$out"; fail "$tbl: snapshot read an empty table (skip $on)"; }
-	if (( on )); then
-		grep -q "table \"$tbl\" was schema changed" "$out" || { cat "$out"; fail "$tbl: snapshot was not failed"; }
-	else
-		[[ $(grep -c "^$N$" "$out") == 2 ]] || { cat "$out"; fail "$tbl: snapshot did not read the rows"; }
-	fi
+	[[ $(grep -c "^$N$" "$out") == 2 ]] || { cat "$out"; fail "$tbl: snapshot did not read the rows (skip $on)"; }
+	grep -q "failed with rc" "$out" && { cat "$out"; fail "$tbl: a snapshot read failed (skip $on)"; }
 	[[ "$(snapshot "select count(*) from $tbl")" == "$N" ]] || fail "$tbl: new snapshot after publication"
 }
 run "create table w0(i int)" >/dev/null
@@ -273,7 +271,7 @@ run "put tunable 'disable_ckp' 0" >/dev/null
 (( $(grep -c "bdb_checkpoint_past_lsn" "$log") == ckps )) || fail "disable_ckp: rebuild waited for a checkpoint"
 [[ "$(snapshot "select count(*), sum(j) from nc")" == "$N	$((N * (N + 1) / 2))" ]] || fail "nc changed"
 
-echo "=== a cached statement sent by its hint alone fails as schema changed, like its full text"
+echo "=== a cached statement sent by its hint alone reads as of the snapshot start, like its full text"
 run "create table h(i int)" >/dev/null || fail "create h"
 run "insert into h select value from generate_series(1, 10)" >/dev/null || fail "fill h"
 for s in a b; do
@@ -294,7 +292,9 @@ for fd in 7 8; do printf '%s\n' "commit" >&$fd; done
 exec 7>&- 8>&-
 wait $ha_pid $hb_pid
 for s in a b; do
-	grep -q 'table "h" was schema changed' $TMPDIR/h$s.out || { cat $TMPDIR/h$s.out; fail "snapshot $s was not failed as schema changed"; }
+	# h as of the snapshot start (snap_catalog.c), before and after the alter
+	[[ $(grep -c "^10$" $TMPDIR/h$s.out) == 2 ]] || { cat $TMPDIR/h$s.out; fail "snapshot $s did not read h as of its start"; }
+	grep -q "failed with rc" $TMPDIR/h$s.out && { cat $TMPDIR/h$s.out; fail "snapshot $s: a read failed"; }
 done
 out=$(send "clm_selftest")
 if [[ "$out" == *"Unknown command"* ]]; then

@@ -251,8 +251,10 @@ wait_for_sc p
 printf '%s\n' "select count(*) from p" "commit" >&9
 exec 9>&-
 wait $snap_pid
-[[ $(grep -c "^[0-9][0-9]*$" "$out") == 1 ]] || { cat "$out"; fail "snapshot read the replacement it cannot unroll"; }
-grep -q 'table "p" was schema changed' "$out" || { cat "$out"; fail "snapshot was not failed"; }
+# the snapshot reads p as of its start, on the old files, never the
+# replacement it cannot unroll: both reads return every row
+[[ $(grep -c "^$N$" "$out") == 2 ]] || { cat "$out"; fail "snapshot did not read p as of its start"; }
+grep -q "failed with rc" "$out" && { cat "$out"; fail "a snapshot read failed"; }
 set_lrl "setattr SC_RESTART_SEC"
 check_rows p $N
 
