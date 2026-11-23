@@ -32,10 +32,12 @@
 
 #include <bdb_api.h>
 #include <plhash_glue.h>
+#include <list.h>
 
 struct dbenv;
 struct dbtable;
 struct errstat;
+struct lua_func_t;
 
 /*
  * What llmeta names through a tran: the tables, the views and the time
@@ -55,7 +57,13 @@ struct catalog {
     struct catalog_table *tables; /* in llmeta order */
     hash_t *view_hash;            /* the views */
     char *timepart_str;           /* the time partitions, serialized; NULL: none */
+    int lua_funcs_init;           /* the lists below are initialized */
+    LISTC_T(struct lua_func_t) lua_sfuncs; /* the lua sql functions: scalar */
+    LISTC_T(struct lua_func_t) lua_afuncs; /* and aggregate */
 };
+
+/* 1 if the lua sql functions a and b have the same names and flags */
+int catalog_same_lua_funcs(void *a, void *b);
 
 int catalog_read_meta(tran_type *tran, struct catalog *cat);
 

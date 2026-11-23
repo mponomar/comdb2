@@ -76,6 +76,7 @@
 #include <trigger_main.h>
 
 #include "fdb_fend.h"
+#include "snap_catalog.h"
 
 extern int gbl_dump_sql_dispatched; /* dump all sql strings dispatched */
 extern int gbl_return_long_column_names;
@@ -1583,21 +1584,23 @@ local function comdb2_main()                                \n\
 end                                                         \n\
 comdb2_main()";
 
-static char *load_default_src(char *spname, struct spversion_t *spversion, int *size)
+/* The procedures are read from llmeta through tran: as of the snapshot of
+ * the client, if it is in one (snap_catalog_llmeta_tran()) */
+static char *load_default_src(tran_type *tran, char *spname, struct spversion_t *spversion, int *size)
 {
     char *src = NULL;
     int bdberr;
-    int v = bdb_get_sp_get_default_version(spname, &bdberr);
+    int v = bdb_get_sp_get_default_version_tran(tran, spname, &bdberr);
     if (v > 0) {
-        if (bdb_get_sp_lua_source(NULL, NULL, spname, &src, v, size, &bdberr) ==
+        if (bdb_get_sp_lua_source(NULL, tran, spname, &src, v, size, &bdberr) ==
             0)
             spversion->version_num = v;
         return src;
     }
-    if (bdb_get_default_versioned_sp(spname, &spversion->version_str) != 0) {
+    if (bdb_get_default_versioned_sp_tran(tran, spname, &spversion->version_str) != 0) {
         return NULL;
     }
-    if (bdb_get_versioned_sp(spname, spversion->version_str, &src) == 0) {
+    if (bdb_get_versioned_sp_tran(tran, spname, spversion->version_str, &src) == 0) {
         *size = strlen(src) + 1;
     }
     return src;
@@ -1605,25 +1608,25 @@ static char *load_default_src(char *spname, struct spversion_t *spversion, int *
 
 #define IS_SYS(spname) (!strncasecmp(spname, "sys.", 4))
 
-static char *load_user_src(char *spname, struct spversion_t *spversion,
+static char *load_user_src(tran_type *tran, char *spname, struct spversion_t *spversion,
         int bootstrap, char **err)
 {
     char *src = NULL;
     int size, bdb_err, rc;
     if (spversion->version_num == 0 && spversion->version_str == NULL) {
-        if ((src = load_default_src(spname, spversion, &size)) == NULL) {
+        if ((src = load_default_src(tran, spname, spversion, &size)) == NULL) {
             *err = no_such_procedure(spname, spversion);
             return NULL;
         }
     } else if (spversion->version_num > 0) {
-        if ((rc = bdb_get_sp_lua_source(thedb->bdb_env, NULL, spname, &src,
+        if ((rc = bdb_get_sp_lua_source(thedb->bdb_env, tran, spname, &src,
                                         spversion->version_num, &size,
                                         &bdb_err)) != 0) {
             *err = no_such_procedure(spname, spversion);
             return NULL;
         }
     } else {
-        if (bdb_get_versioned_sp(spname, spversion->version_str, &src) != 0) {
+        if (bdb_get_versioned_sp_tran(tran, spname, spversion->version_str, &src) != 0) {
             *err = no_such_procedure(spname, spversion);
             return NULL;
         }
@@ -1643,7 +1646,7 @@ static char *load_user_src(char *spname, struct spversion_t *spversion,
     return src;
 }
 
-static char *load_src(char *spname, struct spversion_t *spversion,
+static char *load_src(tran_type *tran, char *spname, struct spversion_t *spversion,
                       int bootstrap, char **err)
 {
     char *src, *sys_src;
@@ -1655,7 +1658,7 @@ static char *load_src(char *spname, struct spversion_t *spversion,
             *err = no_such_procedure(spname, spversion);
             return NULL;
         }
-        if (override && (src = load_user_src(override, spversion, bootstrap, err))) {
+        if (override && (src = load_user_src(tran, override, spversion, bootstrap, err))) {
             return src;
         }
 
@@ -1675,7 +1678,21 @@ static char *load_src(char *spname, struct spversion_t *spversion,
         }
     }
 
-    src = load_user_src(spname, spversion, bootstrap, err);
+    src = load_user_src(tran, spname, spversion, bootstrap, err);
+    return src;
+}
+
+/* load_src() through the llmeta clnt should see */
+static char *load_src_clnt(struct sqlclntstate *clnt, char *spname, struct spversion_t *spversion,
+                           int bootstrap, char **err)
+{
+    struct snap_llmeta_tran t;
+    if (snap_catalog_llmeta_tran(clnt, &t) != 0) {
+        *err = strdup(snap_catalog_errmsg);
+        return NULL;
+    }
+    char *src = load_src(t.tran, spname, spversion, bootstrap, err);
+    snap_catalog_put_llmeta_tran(&t);
     return src;
 }
 
@@ -1691,7 +1708,7 @@ static int load_trace_information(struct stored_proc *sp, char **err)
 
     enable_global_variables(sp->lua);
 
-    sp_source = load_src(sp->spname, &sp->spversion, 0, err);
+    sp_source = load_src_clnt(sp->clnt, sp->spname, &sp->spversion, 0, err);
     if (sp_source) {
         source_size = strlen(sp_source);
     } else {
@@ -4698,7 +4715,7 @@ static int db_sp(Lua L)
     if (tryrdlock_schema_lk() != 0) {
         return luaL_error(L, sqlite3ErrStr(SQLITE_SCHEMA));
     }
-    char *src = load_src(name, &spversion, 0, &err);
+    char *src = load_src_clnt(getsp(L)->clnt, name, &spversion, 0, &err);
     unlock_schema_lk();
     free(spversion.version_str);
     if (src == NULL) {
@@ -6298,9 +6315,14 @@ static void process_clnt_sp_override(struct sqlclntstate *clnt)
     apply_clnt_override(clnt, sp);
 }
 
+/* The procedure is read from llmeta as clnt should see it
+ * (snap_catalog_llmeta_tran()).  Not with a tran open while taking the schema
+ * lock: the tran holds the bdb lock, which is taken after the schema lock. */
 static int setup_sp_int(char *spname, struct sqlthdstate *thd, struct sqlclntstate *clnt,
                         int trigger, int *new_vm /*out param*/, char **err /*out param*/)
 {
+    uint32_t lsn_file, lsn_offset;
+    snap_catalog_llmeta_lsn(clnt, &lsn_file, &lsn_offset);
     SP sp = clnt->sp;
     if (sp) {
         if (clnt->want_stored_procedure_trace) {
@@ -6316,29 +6338,38 @@ static int setup_sp_int(char *spname, struct sqlthdstate *thd, struct sqlclntsta
         } else if (strcmp(spname, sp->spname) != 0) {
             // Run some other sp
             free_spversion(sp);
-        } else if (sp->spversion.version_num != 0) {
-            // Have src for some version_num. Check if num is default.
-            int bdberr;
-            int num = bdb_get_sp_get_default_version(spname, &bdberr);
-            if (num != sp->spversion.version_num) {
-                free_spversion(sp);
+        } else if (sp->spversion.version_num != 0 || sp->spversion.version_str) {
+            struct snap_llmeta_tran t;
+            if (snap_catalog_llmeta_tran(clnt, &t) != 0) {
+                *err = strdup(snap_catalog_errmsg);
+                return -1;
             }
-        } else if (sp->spversion.version_str) {
-            // Have src for some version_str. Check if str is the default.
-            char *version_str;
-            if (bdb_get_default_versioned_sp(spname, &version_str) == 0) {
-                int cmp = strcmp(sp->spversion.version_str, version_str);
-                free(version_str);
-                if (cmp) {
+            if (sp->spversion.version_num != 0) {
+                // Have src for some version_num. Check if num is default.
+                int bdberr;
+                int num = bdb_get_sp_get_default_version_tran(t.tran, spname, &bdberr);
+                if (num != sp->spversion.version_num) {
                     free_spversion(sp);
                 }
             } else {
-                // Failed to obtain default version_str
-                free_spversion(sp);
+                // Have src for some version_str. Check if str is the default.
+                char *version_str;
+                if (bdb_get_default_versioned_sp_tran(t.tran, spname, &version_str) == 0) {
+                    int cmp = strcmp(sp->spversion.version_str, version_str);
+                    free(version_str);
+                    if (cmp) {
+                        free_spversion(sp);
+                    }
+                } else {
+                    // Failed to obtain default version_str
+                    free_spversion(sp);
+                }
             }
+            snap_catalog_put_llmeta_tran(&t);
         }
-        if (sp->lua_version != gbl_lua_version) {
-            // Stale src
+        if (sp->lua_version != gbl_lua_version || sp->src_lsn_file != lsn_file ||
+            sp->src_lsn_offset != lsn_offset) {
+            // Stale src, or read as of another snapshot (or none)
             free(sp->src);
             sp->src = NULL;
         }
@@ -6371,8 +6402,10 @@ static int setup_sp_int(char *spname, struct sqlthdstate *thd, struct sqlclntsta
             rdlock_schema_lk();
             locked = 1;
         }
-        sp->src = load_src(spname, &sp->spversion, 1 + trigger, err);
+        sp->src = load_src_clnt(clnt, spname, &sp->spversion, 1 + trigger, err);
         sp->lua_version = gbl_lua_version;
+        sp->src_lsn_file = lsn_file;
+        sp->src_lsn_offset = lsn_offset;
         if (locked)
             unlock_schema_lk();
         if (sp->src == NULL) {

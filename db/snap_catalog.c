@@ -46,12 +46,25 @@
  * get_dbtable_by_name() returns its tables on the sql thread of the snapshot.
  * The snapshot cannot write an old table.
  *
+ * An old table is loaded as startup loads a table (catalog.c), with one
+ * exception: it has no reverse constraints (populate_reverse_constraints()).
+ * Only writes and schema changes read them, and neither uses an old table.
+ * Building them would also link the catalogs: the referenced table, current
+ * or old, would point at the constraints of the other, which are freed when
+ * the snapshot ends or the current table is reloaded.
+ *
  * The views and the time partitions of the catalog are read from llmeta as
  * of the start LSN too.  A rollout that truncates a shard gives the shard new files, so
  * the snapshot reads the shard as an old table.  A truncate partition made
  * from an existing table names that table after its first shard in sql (see
  * timepart_views_sqlalias()); an old table gets the name as of the start
  * LSN.
+ *
+ * So are the lua sql functions sqlite registers (get_sfuncs()), and the
+ * stored procedures: a snapshot reads their source through
+ * snap_catalog_llmeta_tran(), as of its start LSN, whether or not its catalog
+ * is active, and a procedure dropped or replaced since runs as it was.  The
+ * procedures need no catalog: they are read when they run.
  */
 
 #include <inttypes.h>
@@ -465,6 +478,10 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
         b.changed = 1;
     if (!same_views(cat->cat.view_hash, thedb->view_hash))
         b.changed = 1;
+    /* sqlite registers the lua sql functions of the catalog (get_sfuncs()) */
+    if (!catalog_same_lua_funcs(&cat->cat.lua_sfuncs, &thedb->lua_sfuncs) ||
+        !catalog_same_lua_funcs(&cat->cat.lua_afuncs, &thedb->lua_afuncs))
+        b.changed = 1;
 
     if (b.changed) {
         int ntables = cat->cat.ntables;
@@ -598,6 +615,18 @@ int snap_catalog_find_view(const char *name, struct dbview **view)
     return 1;
 }
 
+int snap_catalog_lua_funcs(int aggregate, void *funcs)
+{
+    struct sql_thread *thd = pthread_getspecific(query_info_key);
+    if (thd == NULL || thd->clnt == NULL)
+        return 0;
+    struct snap_catalog *cat = thd->clnt->dbtran.snap_catalog;
+    if (cat == NULL || !cat->active)
+        return 0;
+    *(listc_t *)funcs = *(listc_t *)(aggregate ? (void *)&cat->cat.lua_afuncs : (void *)&cat->cat.lua_sfuncs);
+    return 1;
+}
+
 int snap_catalog_is_old_table(const struct dbtable *db)
 {
     return db->tag_tablename != NULL;
@@ -606,4 +635,58 @@ int snap_catalog_is_old_table(const struct dbtable *db)
 int snap_catalog_table_unavailable(const struct dbtable *db)
 {
     return snap_catalog_is_old_table(db) && db->handle == NULL;
+}
+
+/* in a snapshot of its own: modsnap, which keeps the logs back to its start
+ * LSN (see bdb_check_modsnap_start()) */
+static int in_snapshot(const struct sqlclntstate *clnt)
+{
+    return clnt->dbtran.mode == TRANLEVEL_SNAPISOL && clnt->modsnap_in_progress;
+}
+
+int snap_catalog_llmeta_tran(struct sqlclntstate *clnt, struct snap_llmeta_tran *t)
+{
+    int bdberr;
+
+    t->tran = NULL;
+    t->own = 0;
+    if (!in_snapshot(clnt))
+        return 0;
+    /* the locker of the statement, if there is one: see build_catalog().
+     * Without one, clnt holds no locks, and a tran of our own cannot wait on
+     * a schema change that waits on them. */
+    if (clnt->dbtran.cursor_tran)
+        t->tran = curtran_gettran();
+    if (t->tran == NULL) {
+        if ((t->tran = bdb_tran_begin(thedb->bdb_env, NULL, &bdberr)) == NULL) {
+            logmsg(LOGMSG_ERROR, "%s: cannot begin a tran, bdberr %d\n", __func__, bdberr);
+            return -1;
+        }
+        t->own = 1;
+    }
+    bdb_tran_set_llmeta_snap(t->tran, clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset,
+                             clnt->last_checkpoint_lsn_file, clnt->last_checkpoint_lsn_offset);
+    return 0;
+}
+
+void snap_catalog_put_llmeta_tran(struct snap_llmeta_tran *t)
+{
+    int bdberr;
+
+    if (t->tran == NULL)
+        return;
+    if (t->own)
+        bdb_tran_abort(thedb->bdb_env, t->tran, &bdberr);
+    else
+        curtran_puttran(t->tran);
+    t->tran = NULL;
+}
+
+void snap_catalog_llmeta_lsn(const struct sqlclntstate *clnt, uint32_t *file, uint32_t *offset)
+{
+    *file = *offset = 0;
+    if (in_snapshot(clnt)) {
+        *file = clnt->modsnap_start_lsn_file;
+        *offset = clnt->modsnap_start_lsn_offset;
+    }
 }

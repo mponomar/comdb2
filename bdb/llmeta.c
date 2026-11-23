@@ -10139,10 +10139,10 @@ typedef struct {
 } llmeta_kv_key;
 BB_COMPILE_TIME_ASSERT(key_seq, sizeof(llmeta_kv_key) == 4 + 4 + 8);
 
-static int bdb_kv_get(llmetakey_t llkey, char ***ret, int *num, int *bdberr)
+static int bdb_kv_get(tran_type *tran, llmetakey_t llkey, char ***ret, int *num, int *bdberr)
 {
     llmetakey_t k = htonl(llkey);
-    return kv_get(NULL, &k, sizeof(k), (void ***)ret, num, bdberr);
+    return kv_get(tran, &k, sizeof(k), (void ***)ret, num, bdberr);
 }
 
 static int bdb_kv_put(tran_type *tran, llmetakey_t llkey, void *dta, int dsz,
@@ -10167,7 +10167,7 @@ struct sfunc_key {
     char func_name[LLMETA_TBLLEN];
 };
 
-static int bdb_llmeta_get_lua_sfunc_flags(char *func, int **flags, int *bdberr)
+static int bdb_llmeta_get_lua_sfunc_flags(tran_type *tran, char *func, int **flags, int *bdberr)
 {
     union {
         struct sfunc_key skey;
@@ -10178,7 +10178,7 @@ static int bdb_llmeta_get_lua_sfunc_flags(char *func, int **flags, int *bdberr)
     strncpy0(u.skey.func_name, func, sizeof(u.skey.func_name));
 
     int ** iflags = NULL;
-    int rc = kv_get(NULL, &u, LLMETA_IXLEN, (void ***)&iflags, &num, bdberr);
+    int rc = kv_get(tran, &u, LLMETA_IXLEN, (void ***)&iflags, &num, bdberr);
     if (!rc && (num == 1) && iflags) {
         *flags = *iflags;
     } else {
@@ -10213,26 +10213,32 @@ static int bdb_llmeta_del_lua_sfunc_flag(char *func, int *bdberr)
 }
 
 // scalar lua function names
-int bdb_llmeta_get_lua_sfuncs(void *sfuncs, int *bdberr)
+int bdb_llmeta_get_lua_sfuncs_tran(tran_type *tran, void *sfuncs, int *bdberr)
 {
     char **funcs = NULL;
     int *flags = NULL;
     int num = 0;
-    int rc = bdb_kv_get(LLMETA_LUA_SFUNC, &funcs, &num, bdberr);
+    int rc = bdb_kv_get(tran, LLMETA_LUA_SFUNC, &funcs, &num, bdberr);
 
     for (int i = 0; i < num; ++i) {
         struct lua_func_t *sfunc = malloc(sizeof(struct lua_func_t));
         sfunc->name = funcs[i];
         sfunc->flags = 0;
         /** Note: Can't fetch flags failure is being ignored to maintain backward compatibility. **/
-        if ((bdb_llmeta_get_lua_sfunc_flags(funcs[i], &flags, bdberr) != 0) || !flags) {
+        if ((bdb_llmeta_get_lua_sfunc_flags(tran, funcs[i], &flags, bdberr) != 0) || !flags) {
             logmsg(LOGMSG_WARN, "%s: failed fetching flags for lua sfunc %d\n", __func__, rc);
         } else {
             sfunc->flags = *flags;
         }
         listc_atl(sfuncs, sfunc);
     }
+    free(funcs);
     return rc;
+}
+
+int bdb_llmeta_get_lua_sfuncs(void *sfuncs, int *bdberr)
+{
+    return bdb_llmeta_get_lua_sfuncs_tran(NULL, sfuncs, bdberr);
 }
 
 int bdb_llmeta_add_lua_sfunc(char *name, int *flag, int *bdberr)
@@ -10248,21 +10254,27 @@ int bdb_llmeta_del_lua_sfunc(char *name, int *bdberr)
 
 // aggregate lua function names
 
-int bdb_llmeta_get_lua_afuncs(void *afuncs, int *bdberr)
+int bdb_llmeta_get_lua_afuncs_tran(tran_type *tran, void *afuncs, int *bdberr)
 {
     int rc = 0;
     char **funcs = NULL;
     int num = 0;
-    if((rc = bdb_kv_get(LLMETA_LUA_AFUNC, &funcs, &num, bdberr) != 0)) {
+    if((rc = bdb_kv_get(tran, LLMETA_LUA_AFUNC, &funcs, &num, bdberr) != 0)) {
         return rc;
     };
     for(int i = 0; i < num; ++i) {
         struct lua_func_t * afunc = malloc(sizeof(struct lua_func_t));
         afunc->name = funcs[i];
-        // afunc->flags is unset as we don't store aggregate func flags
+        afunc->flags = 0; /* we don't store aggregate func flags */
         listc_atl(afuncs, afunc);
     }
+    free(funcs);
     return rc;
+}
+
+int bdb_llmeta_get_lua_afuncs(void *afuncs, int *bdberr)
+{
+    return bdb_llmeta_get_lua_afuncs_tran(NULL, afuncs, bdberr);
 }
 
 int bdb_llmeta_add_lua_afunc(char *name, int *flag, int *bdberr)

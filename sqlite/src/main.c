@@ -3041,9 +3041,12 @@ static void register_lua_sfuncs(sqlite3 *db, struct sqlthdstate *thd)
     struct lua_func_t *sfunc;
     LISTC_FOR_EACH(&sfuncs, sfunc, lnk)
     {
-        lua_func_arg_t *arg = malloc(sizeof(lua_func_arg_t));
+        /* the name with it: the list can be freed first (a snapshot
+         * catalog, a reload) */
+        size_t len = strlen(sfunc->name) + 1;
+        lua_func_arg_t *arg = malloc(sizeof(lua_func_arg_t) + len);
         arg->thd = thd;
-        arg->name = sfunc->name;
+        arg->name = memcpy(arg + 1, sfunc->name, len);
         sqlite3_create_function_v2(db, sfunc->name, -1, SQLITE_UTF8 | sfunc->flags, arg, lua_func, NULL, NULL, free);
     }
 }
@@ -3055,9 +3058,12 @@ static void register_lua_afuncs(sqlite3 *db, struct sqlthdstate *thd)
     struct lua_func_t *afunc;
     LISTC_FOR_EACH(&afuncs, afunc, lnk)
     {
-        lua_func_arg_t *arg = malloc(sizeof(lua_func_arg_t));
+        /* the name with it: the list can be freed first (a snapshot
+         * catalog, a reload) */
+        size_t len = strlen(afunc->name) + 1;
+        lua_func_arg_t *arg = malloc(sizeof(lua_func_arg_t) + len);
         arg->thd = thd;
-        arg->name = afunc->name;
+        arg->name = memcpy(arg + 1, afunc->name, len);
         // afunc->flags are purposefully ignored here.
         sqlite3_create_function_v2(db, afunc->name, -1, SQLITE_UTF8, arg, NULL, lua_step, lua_final, free);
     }

@@ -2165,13 +2165,18 @@ int llmeta_load_lua_sfuncs() { llmeta_load_lua_funcs(s); }
 
 int llmeta_load_lua_afuncs() { llmeta_load_lua_funcs(a); }
 
+/* the lua sql functions sqlite registers: those of the snapshot, if any */
 void get_sfuncs(listc_t * funcs)
 {
+    if (snap_catalog_lua_funcs(0, funcs))
+        return;
     get_funcs(funcs, s);
 }
 
 void get_afuncs(listc_t * funcs)
 {
+    if (snap_catalog_lua_funcs(1, funcs))
+        return;
     get_funcs(funcs, a);
 }
 

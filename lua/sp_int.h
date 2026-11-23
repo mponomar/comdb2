@@ -45,6 +45,8 @@ struct stored_proc {
     char spname[MAX_SPNAME];
     struct spversion_t spversion;
     char *src;
+    /* src was read from llmeta as of this LSN: see snap_catalog_llmeta_lsn() */
+    uint32_t src_lsn_file, src_lsn_offset;
     struct sqlclntstate *clnt;
     struct sqlthdstate *thd;
     int num_instructions;

@@ -23,6 +23,7 @@
 #include "gen_shard.h"
 #include "catalog.h"
 #include "views.h"
+#include "sqlglue.h"
 #include <bdb_api.h>
 #include <ctrace.h>
 #include <logmsg.h>
@@ -193,7 +194,49 @@ int catalog_read_meta(tran_type *tran, struct catalog *cat)
         logmsg(LOGMSG_ERROR, "%s: cannot read the views\n", __func__);
         return -1;
     }
+    /* as llmeta_load_lua_sfuncs() and llmeta_load_lua_afuncs() read them */
+    int bdberr;
+    listc_init(&cat->lua_sfuncs, offsetof(struct lua_func_t, lnk));
+    listc_init(&cat->lua_afuncs, offsetof(struct lua_func_t, lnk));
+    cat->lua_funcs_init = 1;
+    if (bdb_llmeta_get_lua_sfuncs_tran(tran, &cat->lua_sfuncs, &bdberr) ||
+        bdb_llmeta_get_lua_afuncs_tran(tran, &cat->lua_afuncs, &bdberr)) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the lua functions, bdberr %d\n", __func__, bdberr);
+        return -1;
+    }
     return 0;
+}
+
+static void free_lua_funcs(listc_t *list)
+{
+    struct lua_func_t *f;
+    while ((f = listc_rtl(list)) != NULL) {
+        free(f->name);
+        free(f);
+    }
+}
+
+int catalog_same_lua_funcs(void *a, void *b)
+{
+    listc_t *la = a, *lb = b;
+    struct lua_func_t *f, *g;
+
+    if (listc_size(la) != listc_size(lb))
+        return 0;
+    LISTC_FOR_EACH(la, f, lnk)
+    {
+        int found = 0;
+        LISTC_FOR_EACH(lb, g, lnk)
+        {
+            if (strcmp(f->name, g->name) == 0) {
+                found = f->flags == g->flags;
+                break;
+            }
+        }
+        if (!found)
+            return 0;
+    }
+    return 1;
 }
 
 int catalog_read_tables(tran_type *tran, struct catalog *cat, catalog_table_fn fn, void *arg)
@@ -254,4 +297,9 @@ void catalog_clear(struct catalog *cat)
     cat->view_hash = NULL;
     free(cat->timepart_str);
     cat->timepart_str = NULL;
+    if (cat->lua_funcs_init) {
+        free_lua_funcs((listc_t *)&cat->lua_sfuncs);
+        free_lua_funcs((listc_t *)&cat->lua_afuncs);
+        cat->lua_funcs_init = 0;
+    }
 }

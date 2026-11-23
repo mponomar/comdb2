@@ -25,6 +25,7 @@ struct sqlclntstate;
 struct sql_thread;
 struct snap_catalog;
 struct timepart_views;
+struct tran_tag;
 
 /* A schema change is about to become visible.  Call with the schema lock
  * held exclusively, before the commit; or, for a change that sqlite engines
@@ -62,6 +63,10 @@ int snap_catalog_find_table(const char *name, struct dbtable **db);
  * sql thread sees its own views; return 0 if it sees the current views. */
 int snap_catalog_find_view(const char *name, struct dbview **view);
 
+/* The lua sql functions (aggregate or scalar) of the catalog of the snapshot
+ * on this thread into the listc_t funcs: 0 if it sees the current ones */
+int snap_catalog_lua_funcs(int aggregate, void *funcs);
+
 /* 1 if db is a table as a snapshot saw it before a schema change */
 int snap_catalog_is_old_table(const struct dbtable *db);
 
@@ -70,5 +75,21 @@ int snap_catalog_is_old_table(const struct dbtable *db);
 int snap_catalog_table_unavailable(const struct dbtable *db);
 
 void snap_catalog_free(struct snap_catalog **cat);
+
+/* A tran that reads llmeta as clnt should see it: as of the start LSN of its
+ * snapshot, or the current llmeta (tran NULL) when clnt is not in one.  For
+ * what is read from llmeta outside the catalog, such as the source of a
+ * stored procedure. */
+struct snap_llmeta_tran {
+    struct tran_tag *tran;
+    int own; /* tran is not the curtran of clnt */
+};
+int snap_catalog_llmeta_tran(struct sqlclntstate *clnt, struct snap_llmeta_tran *t);
+void snap_catalog_put_llmeta_tran(struct snap_llmeta_tran *t);
+
+/* The LSN snap_catalog_llmeta_tran() reads llmeta as of for clnt: its
+ * snapshot start, or 0:0 for the current llmeta.  To tell whether what was
+ * read earlier is still what clnt should see. */
+void snap_catalog_llmeta_lsn(const struct sqlclntstate *clnt, uint32_t *file, uint32_t *offset);
 
 #endif
