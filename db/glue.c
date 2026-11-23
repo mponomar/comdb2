@@ -4259,14 +4259,8 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
                     LOGMSG_ERROR,
                     "bdb_open:failed to open table %s/%s, rcode %d, IGNORING\n",
                     dbenv->basedir, db->tablename, bdberr);
-                /* this is a hack, lets just leak it */
-                if (ii == dbenv->num_dbs - 1) {
-                    dbenv->dbs[ii] = NULL;
-                } else {
-                    *dbenv->dbs[ii] = *dbenv->dbs[ii + 1];
-                    dbenv->dbs[dbenv->num_dbs - 1] = NULL;
-                }
-                dbenv->num_dbs--;
+                /* drop it from the tables and the hashes, and leak it */
+                rem_dbtable_from_thedb_dbs(db);
                 ii--;
                 continue;
             }
