@@ -96,6 +96,7 @@
 #include "db_access.h" /* gbl_check_access_controls */
 #include "seqnum_wait.h"
 #include "txn_properties.h"
+#include "catalog.h"
 #include <comdb2_atomic.h>
 #include <bbhrtime.h>
 #include <sqllogfill.h>
@@ -4213,47 +4214,6 @@ static int init_queue_odh_llmeta(struct dbtable *d, int *compr, int *persist,
     return 0;
 }
 
-static int init_odh_llmeta(struct dbtable *d, int *compr, int *compr_blobs,
-                           int *datacopy_odh, tran_type *tran)
-{
-    if (get_db_odh_tran(d, &d->odh, tran) != 0 || d->odh == 0) {
-        // couldn't find odh in llmeta or odh off
-        *compr = 0;
-        *compr_blobs = 0;
-        d->odh = 0;
-        d->inplace_updates = 0;
-        d->instant_schema_change = 0;
-        *datacopy_odh = 0;
-        return 0;
-    }
-
-    get_db_compress_tran(d, compr, tran);
-    get_db_compress_blobs_tran(d, compr_blobs, tran);
-    get_db_instant_schema_change_tran(d, &d->instant_schema_change, tran);
-    get_db_inplace_updates_tran(d, &d->inplace_updates, tran);
-    get_db_datacopy_odh_tran(d, datacopy_odh, tran);
-
-    return 0;
-}
-
-static void get_disable_skipscan(struct dbtable *tbl, tran_type *tran)
-{
-    if (tbl->dbtype != DBTYPE_TAGGED_TABLE)
-        return;
-
-    char *str = NULL;
-    int rc = bdb_get_table_parameter_tran(tbl->tablename, "disableskipscan",
-                                          &str, tran);
-    if (rc != 0) {
-        tbl->disableskipscan = 0;
-        return;
-    }
-
-    tbl->disableskipscan = (strncmp(str, "true", 4) == 0);
-    free(str);
-}
-
-
 void get_disable_skipscan_all() 
 {
 #ifdef DEBUGSKIPSCAN
@@ -4262,7 +4222,7 @@ void get_disable_skipscan_all()
     tran_type *tran = curtran_gettran();
     for (int ii = 0; ii < thedb->num_dbs; ii++) {
         struct dbtable *d = thedb->dbs[ii];
-        get_disable_skipscan(d, tran);
+        catalog_load_table_skipscan(tran, d);
     }
     curtran_puttran(tran);
 }
@@ -4420,9 +4380,9 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
         }
 
         /* read ondisk header and compression information */
-        int compress, compress_blobs, datacopy_odh;
         int bthashsz;
         if (gbl_create_mode) {
+            int compress, compress_blobs, datacopy_odh;
             if (init_odh_lrl(tbl, &compress, &compress_blobs, &datacopy_odh) !=
                 0) {
                 logmsg(LOGMSG_ERROR, "save odh to llmeta failed\n");
@@ -4434,9 +4394,15 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
                 return -1;
             }
             bthashsz = gbl_init_with_bthash;
+
+            /* now tell bdb what the flags are - CRUCIAL that this is done
+             * before any records are read/written from/to these tables. */
+            set_bdb_option_flags(tbl, tbl->odh, tbl->inplace_updates,
+                                 tbl->instant_schema_change, tbl->schema_version,
+                                 compress, compress_blobs, datacopy_odh);
         } else {
-            if (init_odh_llmeta(tbl, &compress, &compress_blobs, &datacopy_odh,
-                                tran) != 0) {
+            /* as a snapshot loads them too (snap_catalog.c) */
+            if (catalog_load_table_options(tran, tbl) != 0) {
                 logmsg(LOGMSG_ERROR, "fetch odh from llmeta failed\n");
                 return -1;
             }
@@ -4444,8 +4410,6 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
             if (get_db_bthash_tran(tbl, &bthashsz, tran) != 0) {
                 bthashsz = 0;
             }
-
-            get_disable_skipscan(tbl, tran);
         }
 
         if (bthashsz) {
@@ -4454,24 +4418,6 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
                    tbl->tablename, bthashsz);
             bdb_handle_dbp_add_hash(tbl->handle, bthashsz);
         }
-
-        /* now tell bdb what the flags are - CRUCIAL that this is done
-         * before any records are read/written from/to these tables. */
-        set_bdb_option_flags(tbl, tbl->odh, tbl->inplace_updates,
-                             tbl->instant_schema_change, tbl->schema_version,
-                             compress, compress_blobs, datacopy_odh);
-
-        ctrace("Table %s  "
-               "ver %d  "
-               "odh %s  "
-               "isc %s  "
-               "odh_datacopy %s  "
-               "ipu %s "
-               "alias %s",
-               tbl->tablename, tbl->schema_version, tbl->odh ? "yes" : "no",
-               tbl->instant_schema_change ? "yes" : "no",
-               datacopy_odh ? "yes" : "no", tbl->inplace_updates ? "yes" : "no",
-               tbl->sqlaliasname ? tbl->sqlaliasname : "<none>");
     }
 
     if (gbl_create_mode) {
@@ -4536,22 +4482,8 @@ int backend_open(struct dbenv *dbenv)
 
 void fix_blobstripe_genids(tran_type *tran)
 {
-    int ii, rc;
-    struct dbtable *db;
-    struct dbenv *dbenv = thedb;
-    if (gbl_blobstripe) {
-        for (ii = 0; ii < dbenv->num_dbs; ii++) {
-            db = dbenv->dbs[ii];
-            rc = get_blobstripe_genid_tran(db, &db->blobstripe_genid, tran);
-            if (rc == 0) {
-                bdb_set_blobstripe_genid(db->handle, db->blobstripe_genid);
-                ctrace("blobstripe genid 0x%llx for table %s\n",
-                       db->blobstripe_genid, db->tablename);
-            } else {
-                ctrace("no blobstripe genid for table %s\n", db->tablename);
-            }
-        }
-    }
+    for (int ii = 0; ii < thedb->num_dbs; ii++)
+        catalog_load_table_blobstripe(tran, thedb->dbs[ii]);
 }
 
 int gbl_instrument_consumer_lock = 0;

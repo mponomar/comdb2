@@ -63,11 +63,10 @@
 #include "comdb2_atomic.h"
 #include "snap_catalog.h"
 #include "views.h"
+#include "catalog.h"
 #include <bdb_api.h>
 #include <logmsg.h>
 #include <sys_wrap.h>
-
-extern pthread_mutex_t csc2_subsystem_mtx;
 
 int gbl_test_snap_catalog_fail = 0;
 
@@ -171,43 +170,42 @@ static void close_old_table(struct dbtable *db)
     delete_schema(db->tag_tablename);
     free(db->tag_tablename);
     db->tag_tablename = NULL;
+    catalog_free_table_meta(db);
     freedb(db);
     free(db);
 }
 
-/* A table with sql name alias, schema csc2 and version csc2_vers, without
- * files */
-static struct dbtable *new_old_table(const char *name, const char *alias, const char *csc2, int csc2_vers)
+/* Table name, number dbnum, with sql name alias, schema csc2 and version
+ * csc2_vers, without files, loaded as startup loads a table (catalog.c) */
+static struct dbtable *new_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+                                     const char *csc2, int csc2_vers)
 {
-    struct dbtable *db = NULL;
-    char tagname[MAXTABLELEN];
+    struct errstat err = {0};
 
     /* the tags of the table are under a name of its own */
-    snprintf(tagname, sizeof(tagname), "$snap%" PRIu64, ATOMIC_ADD64(snap_seq, 1));
-    struct errstat err = {0};
-    Pthread_mutex_lock(&csc2_subsystem_mtx);
-    db = create_new_dbtable(thedb, tagname, (char *)csc2, 0, 0, 1, 0, &err);
-    Pthread_mutex_unlock(&csc2_subsystem_mtx);
+    struct dbtable *db = catalog_new_table(thedb, name, dbnum, csc2, csc2_vers, 1, &err);
     if (db == NULL) {
         logmsg(LOGMSG_ERROR, "%s: table %s version %d: %s\n", __func__, name, csc2_vers, err.errstr);
         return NULL;
     }
-    db->tag_tablename = db->tablename;
-    db->tablename = strdup(name);
-    if (alias)
+    if (catalog_load_table_meta(tran, db)) {
+        close_old_table(db);
+        return NULL;
+    }
+    /* the alias of a time partition shard is not in llmeta (see
+     * timepart_views_sqlalias()) */
+    if (db->sqlaliasname == NULL && alias)
         db->sqlaliasname = strdup(alias);
-    db->schema_version = csc2_vers;
     return db;
 }
 
-/* Open table name, with sql name alias, schema csc2 and version csc2_vers,
- * as llmeta names it through tran */
-static struct dbtable *open_old_table(tran_type *tran, const char *name, const char *alias, const char *csc2,
-                                      int csc2_vers)
+/* Open table name as llmeta names it through tran: see new_old_table() */
+static struct dbtable *open_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+                                      const char *csc2, int csc2_vers)
 {
-    int bdberr, compr = 0, compr_blobs = 0, datacopy_odh = 0;
+    int bdberr;
 
-    struct dbtable *db = new_old_table(name, alias, csc2, csc2_vers);
+    struct dbtable *db = new_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
 
@@ -219,27 +217,11 @@ static struct dbtable *open_old_table(tran_type *tran, const char *name, const c
         goto err;
     }
 
-    if (get_db_odh_tran(db, &db->odh, tran) == 0 && db->odh) {
-        get_db_compress_tran(db, &compr, tran);
-        get_db_compress_blobs_tran(db, &compr_blobs, tran);
-        get_db_instant_schema_change_tran(db, &db->instant_schema_change, tran);
-        get_db_inplace_updates_tran(db, &db->inplace_updates, tran);
-        get_db_datacopy_odh_tran(db, &datacopy_odh, tran);
-    } else {
-        db->odh = 0;
-        db->instant_schema_change = 0;
-        db->inplace_updates = 0;
-    }
-    set_bdb_option_flags(db, db->odh, db->inplace_updates, db->instant_schema_change, db->schema_version, compr,
-                         compr_blobs, datacopy_odh);
-
-    if (load_csc2_versions(db, tran)) {
-        logmsg(LOGMSG_ERROR, "%s: table %s: cannot load schema versions\n", __func__, name);
+    /* in the order startup loads them: backend_open_tran(), then
+     * load_table_versions() */
+    catalog_load_table_blobstripe(tran, db);
+    if (catalog_load_table_options(tran, db) || catalog_load_table_versions(tran, db, 1))
         goto err;
-    }
-    update_dbstore(db);
-    if (bdb_table_version_select(name, tran, &db->tableversion, &bdberr))
-        db->tableversion = 0;
 
     if (create_datacopy_array(db) || create_sqlmaster_record(db, NULL)) {
         logmsg(LOGMSG_ERROR, "%s: table %s: cannot create sql schema\n", __func__, name);
@@ -255,9 +237,10 @@ err:
 /* Table name as of a snapshot when its files do not open: sqlite knows it,
  * and a statement that uses it fails.  Not shared: it has no files to hold
  * open. */
-static struct snap_table *unavailable_table(const char *name, const char *alias, const char *csc2, int csc2_vers)
+static struct snap_table *unavailable_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+                                            const char *csc2, int csc2_vers)
 {
-    struct dbtable *db = new_old_table(name, alias, csc2, csc2_vers);
+    struct dbtable *db = new_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
     if (create_datacopy_array(db) || create_sqlmaster_record(db, NULL)) {
@@ -277,8 +260,8 @@ static struct snap_table *unavailable_table(const char *name, const char *alias,
 }
 
 /* Return a reference to table name as llmeta names it through tran */
-static struct snap_table *get_old_table(tran_type *tran, const char *name, const char *alias, const char *csc2,
-                                        int csc2_vers)
+static struct snap_table *get_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+                                        const char *csc2, int csc2_vers)
 {
     const int dbopen_gen = bdb_get_dbopen_gen();
     struct snap_table *st;
@@ -295,7 +278,7 @@ static struct snap_table *get_old_table(tran_type *tran, const char *name, const
     if (st)
         return st;
 
-    struct dbtable *db = open_old_table(tran, name, alias, csc2, csc2_vers);
+    struct dbtable *db = open_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
     st = calloc(1, sizeof(*st));
@@ -391,8 +374,8 @@ static int same_views(hash_t *a, hash_t *b)
 
 static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
 {
-    char **names = calloc(MAX_NUM_TABLES, sizeof(char *));
-    int *dbnums = calloc(MAX_NUM_TABLES, sizeof(int));
+    char **names = NULL;
+    int *dbnums = NULL;
     struct dbtable **dbs = NULL;
     char *tp_then = NULL, *tp_now = NULL;
     int ntables = 0, changed = 0, nlive = 0, rc = -1, bdberr;
@@ -406,7 +389,7 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
      * on a schema change that waits on a table lock of the statement, a
      * deadlock that no one sees */
     tran = curtran_gettran();
-    if (names == NULL || dbnums == NULL || tran == NULL)
+    if (tran == NULL)
         goto done;
 
     /* the time partitions now, before tran reads as of the start LSN */
@@ -417,7 +400,7 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
     bdb_tran_set_llmeta_snap(tran, clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset,
                              clnt->last_checkpoint_lsn_file, clnt->last_checkpoint_lsn_offset);
 
-    if (bdb_llmeta_get_tables(tran, names, dbnums, MAX_NUM_TABLES, &ntables, &bdberr) || bdberr != BDBERR_NOERROR) {
+    if (bdb_llmeta_get_tables_alloc(tran, &names, &dbnums, &ntables, &bdberr) || bdberr != BDBERR_NOERROR) {
         logmsg(LOGMSG_ERROR, "%s: cannot read the tables as of %u:%u, bdberr %d\n", __func__,
                clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset, bdberr);
         goto done;
@@ -448,8 +431,7 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
         char *csc2 = NULL;
         int csc2_vers;
 
-        if (bdb_get_csc2_highest(tran, names[i], &csc2_vers, &bdberr) || bdberr != BDBERR_NOERROR ||
-            get_csc2_file_tran(names[i], csc2_vers, &csc2, NULL, tran))
+        if (catalog_read_table_schema(tran, names[i], &csc2, &csc2_vers))
             goto done;
 
         ent->name = strdup(names[i]);
@@ -481,11 +463,11 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
         }
 
         changed = 1;
-        ent->old = get_old_table(tran, names[i], ent->alias, csc2, csc2_vers);
+        ent->old = get_old_table(tran, names[i], dbnums[i], ent->alias, csc2, csc2_vers);
         if (ent->old == NULL) {
             logmsg(LOGMSG_ERROR, "%s: cannot open table %s as of %u:%u, a statement that uses it fails\n", __func__,
                    names[i], clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
-            ent->old = unavailable_table(names[i], ent->alias, csc2, csc2_vers);
+            ent->old = unavailable_table(tran, names[i], dbnums[i], ent->alias, csc2, csc2_vers);
         }
         free(csc2);
         if (ent->old == NULL)

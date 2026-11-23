@@ -82,6 +82,7 @@ set(src
   sqllog.c
   sqllogfill.c
   sqlmaster.c
+  catalog.c
   snap_catalog.c
   sqloffload.c
   sqlpool.c

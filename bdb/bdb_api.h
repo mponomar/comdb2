@@ -1576,6 +1576,7 @@ int bdb_llmeta_set_tables(tran_type *input_trans, char **tblnames,
                           const int *dbnums, int numdbs, int *bdberr);
 int bdb_llmeta_get_tables(tran_type *input_trans, char **tblnames, int *dbnums,
                           size_t maxnumtbls, int *fndnumtbls, int *bdberr);
+int bdb_llmeta_get_tables_alloc(tran_type *input_trans, char ***tblnames, int **dbnums, int *fndnumtbls, int *bdberr);
 bdb_state_type *bdb_llmeta_bdb_state(void);
 
 int bdb_get_view_names(tran_type *t, char **names, int *num);

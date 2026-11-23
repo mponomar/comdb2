@@ -1,0 +1,185 @@
+/*
+   Copyright 2026 Bloomberg Finance L.P.
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+ */
+
+#include <inttypes.h>
+
+#include "comdb2.h"
+#include "tag.h"
+#include "macc_glue.h"
+#include "comdb2_atomic.h"
+#include "gen_shard.h"
+#include "catalog.h"
+#include <bdb_api.h>
+#include <ctrace.h>
+#include <logmsg.h>
+#include <sys_wrap.h>
+
+extern pthread_mutex_t csc2_subsystem_mtx;
+
+static uint64_t private_tags_seq;
+
+int catalog_read_table_schema(tran_type *tran, const char *name, char **csc2, int *version)
+{
+    int bdberr;
+
+    *csc2 = NULL;
+    if (bdb_get_csc2_highest(tran, name, version, &bdberr) || bdberr != BDBERR_NOERROR) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the schema version of table %s, bdberr %d\n", __func__, name, bdberr);
+        return -1;
+    }
+    if (get_csc2_file_tran(name, *version, csc2, NULL, tran)) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read schema version %d of table %s\n", __func__, *version, name);
+        return -1;
+    }
+    return 0;
+}
+
+struct dbtable *catalog_new_table(struct dbenv *dbenv, const char *name, int dbnum, const char *csc2, int version,
+                                  int private_tags, struct errstat *err)
+{
+    char tagname[MAXTABLELEN];
+    struct dbtable *db;
+
+    if (private_tags)
+        snprintf(tagname, sizeof(tagname), "$snap%" PRIu64, ATOMIC_ADD64(private_tags_seq, 1));
+
+    /* the existing tables were checked when they were made: allow what a
+     * new table cannot have */
+    Pthread_mutex_lock(&csc2_subsystem_mtx);
+    db = create_new_dbtable(dbenv, private_tags ? tagname : name, (char *)csc2, dbnum, 0 /* sc_alt_tablename */,
+                            1 /* allow_ull */, 0 /* no_side_effects */, err);
+    Pthread_mutex_unlock(&csc2_subsystem_mtx);
+    if (db == NULL)
+        return NULL;
+
+    if (private_tags) {
+        db->tag_tablename = db->tablename;
+        db->tablename = strdup(name);
+    }
+    db->schema_version = version;
+    return db;
+}
+
+int catalog_load_table_meta(tran_type *tran, struct dbtable *db)
+{
+    char *sqlalias = NULL;
+
+    if (bdb_get_table_sqlalias_tran(db->tablename, tran, &sqlalias) < 0) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the sql alias of table %s\n", __func__, db->tablename);
+        return -1;
+    }
+    if (sqlalias) {
+        free(db->sqlaliasname);
+        db->sqlaliasname = sqlalias;
+        logmsg(LOGMSG_INFO, "%s: found table %s alias %s\n", __func__, db->tablename, sqlalias);
+
+        /* A shard of a partitioned table has the partition name as an alias.
+         * Read the sharded table metadata.  A time partition shard has none. */
+        if (gen_shard_update_inmem_db(tran, db, db->sqlaliasname))
+            logmsg(LOGMSG_USER, "NOT UPDATING SHARD METADATA FOR TABLE %s\n", db->tablename);
+    }
+    return 0;
+}
+
+void catalog_free_table_meta(struct dbtable *db)
+{
+    for (uint32_t i = 0; db->dbnames && i < db->numdbs; i++)
+        free(db->dbnames[i]);
+    for (uint32_t i = 0; db->shardnames && i < db->numdbs; i++)
+        free(db->shardnames[i]);
+    for (uint32_t i = 0; db->columns && i < db->numcols; i++)
+        free(db->columns[i]);
+    free(db->dbnames);
+    free(db->shardnames);
+    free(db->columns);
+    db->dbnames = db->shardnames = db->columns = NULL;
+    db->numdbs = db->numcols = 0;
+}
+
+void catalog_load_table_skipscan(tran_type *tran, struct dbtable *db)
+{
+    char *str = NULL;
+
+    if (db->dbtype != DBTYPE_TAGGED_TABLE)
+        return;
+    if (bdb_get_table_parameter_tran(db->tablename, "disableskipscan", &str, tran) != 0) {
+        db->disableskipscan = 0;
+        return;
+    }
+    db->disableskipscan = (strncmp(str, "true", 4) == 0);
+    free(str);
+}
+
+int catalog_load_table_options(tran_type *tran, struct dbtable *db)
+{
+    int compress = 0, compress_blobs = 0, datacopy_odh = 0;
+
+    if (get_db_odh_tran(db, &db->odh, tran) != 0 || db->odh == 0) {
+        /* no odh in llmeta, or odh off */
+        db->odh = 0;
+        db->inplace_updates = 0;
+        db->instant_schema_change = 0;
+    } else {
+        get_db_compress_tran(db, &compress, tran);
+        get_db_compress_blobs_tran(db, &compress_blobs, tran);
+        get_db_instant_schema_change_tran(db, &db->instant_schema_change, tran);
+        get_db_inplace_updates_tran(db, &db->inplace_updates, tran);
+        get_db_datacopy_odh_tran(db, &datacopy_odh, tran);
+    }
+    catalog_load_table_skipscan(tran, db);
+
+    /* now tell bdb what the flags are - CRUCIAL that this is done before
+     * any records are read/written from/to the table */
+    set_bdb_option_flags(db, db->odh, db->inplace_updates, db->instant_schema_change, db->schema_version, compress,
+                         compress_blobs, datacopy_odh);
+
+    ctrace("Table %s  "
+           "ver %d  "
+           "odh %s  "
+           "isc %s  "
+           "odh_datacopy %s  "
+           "ipu %s "
+           "alias %s",
+           db->tablename, db->schema_version, db->odh ? "yes" : "no", db->instant_schema_change ? "yes" : "no",
+           datacopy_odh ? "yes" : "no", db->inplace_updates ? "yes" : "no",
+           db->sqlaliasname ? db->sqlaliasname : "<none>");
+    return 0;
+}
+
+void catalog_load_table_blobstripe(tran_type *tran, struct dbtable *db)
+{
+    if (!gbl_blobstripe)
+        return;
+    if (get_blobstripe_genid_tran(db, &db->blobstripe_genid, tran) == 0) {
+        bdb_set_blobstripe_genid(db->handle, db->blobstripe_genid);
+        ctrace("blobstripe genid 0x%llx for table %s\n", db->blobstripe_genid, db->tablename);
+    } else {
+        ctrace("no blobstripe genid for table %s\n", db->tablename);
+    }
+}
+
+int catalog_load_table_versions(tran_type *tran, struct dbtable *db, int versioned)
+{
+    if (versioned && load_csc2_versions(db, tran)) {
+        logmsg(LOGMSG_ERROR, "%s: cannot load the schema versions of table %s\n", __func__, db->tablename);
+        return -1;
+    }
+    update_dbstore(db);
+    db->tableversion = table_version_select(db, tran);
+    if (db->tableversion == -1)
+        logmsg(LOGMSG_ERROR, "%s: cannot read the table version of table %s\n", __func__, db->tablename);
+    return 0;
+}

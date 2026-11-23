@@ -1675,6 +1675,107 @@ retry:
     return 0;
 }
 
+/* Like bdb_llmeta_get_tables(), but allocate *ptblnames and *pdbnums (if
+ * pdbnums is not NULL) to the number of tables llmeta names.  The caller
+ * frees each name and both arrays.  input_trans may be NULL.  As there, no
+ * table names record in llmeta is an error (BDBERR_FETCH_DTA). */
+int bdb_llmeta_get_tables_alloc(tran_type *input_trans, char ***ptblnames, int **pdbnums, int *fndnumtbls,
+                                int *bdberr)
+{
+    int rc, fndlen = 0, retries = 0, tmpkey, ntbls = 0;
+    char key[LLMETA_IXLEN] = {0};
+    uint8_t *dta = NULL;
+    const uint8_t *p, *p_end;
+    char **tblnames = NULL;
+    int *dbnums = NULL;
+    struct llmeta_table_name llmeta_tbl;
+
+    if (!ptblnames || !fndnumtbls || !bdberr) {
+        logmsg(LOGMSG_ERROR, "%s: NULL argument\n", __func__);
+        if (bdberr)
+            *bdberr = BDBERR_BADARGS;
+        return -1;
+    }
+    *ptblnames = NULL;
+    if (pdbnums)
+        *pdbnums = NULL;
+    *fndnumtbls = 0;
+
+    if (!llmeta_bdb_state) {
+        *bdberr = BDBERR_DBEMPTY;
+        return -1;
+    }
+    if (bdb_get_type(llmeta_bdb_state) != BDBTYPE_LITE) {
+        logmsg(LOGMSG_ERROR, "%s: low level meta table db not lite\n", __func__);
+        *bdberr = BDBERR_BADARGS;
+        return -1;
+    }
+
+    tmpkey = LLMETA_TBL_NAMES;
+    if (!buf_put(&tmpkey, sizeof(tmpkey), (uint8_t *)key, (uint8_t *)key + sizeof(int))) {
+        logmsg(LOGMSG_ERROR, "%s: error converting to correct endianess\n", __func__);
+        *bdberr = BDBERR_MISC;
+        return -1;
+    }
+
+retry:
+    rc = bdb_lite_exact_fetch_alloc_tran(llmeta_bdb_state, input_trans, key, (void **)&dta, &fndlen, bdberr);
+    if (rc) {
+        if (*bdberr == BDBERR_DEADLOCK && !input_trans) {
+            if (++retries < gbl_maxretries) {
+                int dp = gbl_llmeta_deadlock_poll;
+                if (dp > 1)
+                    poll(NULL, 0, rand() % dp);
+                goto retry;
+            }
+            logmsg(LOGMSG_ERROR, "%s: *ERROR* bdb_lite_exact_fetch too much contention %d count %d\n", __func__,
+                   *bdberr, retries);
+        }
+        return -1;
+    }
+
+    /* a series of (table name, dbnum) pairs: count them, then copy them */
+    p_end = dta + fndlen;
+    for (p = dta; p < p_end && (p = llmeta_table_name_get(&llmeta_tbl, p, p_end)) != NULL;)
+        ntbls++;
+    if (p != p_end)
+        logmsg(LOGMSG_ERROR, "%s: returned data did not match length exactly, this should not happen\n", __func__);
+
+    if (ntbls) {
+        tblnames = calloc(ntbls, sizeof(char *));
+        if (pdbnums)
+            dbnums = calloc(ntbls, sizeof(int));
+        if (tblnames == NULL || (pdbnums && dbnums == NULL))
+            goto nomem;
+    }
+    p = dta;
+    for (int i = 0; i < ntbls; i++) {
+        p = llmeta_table_name_get(&llmeta_tbl, p, p_end);
+        if ((tblnames[i] = strdup(llmeta_tbl.table_name)) == NULL)
+            goto nomem;
+        if (dbnums)
+            dbnums[i] = llmeta_tbl.dbnum;
+    }
+    free(dta);
+
+    *ptblnames = tblnames;
+    if (pdbnums)
+        *pdbnums = dbnums;
+    *fndnumtbls = ntbls;
+    *bdberr = BDBERR_NOERROR;
+    return 0;
+
+nomem:
+    logmsg(LOGMSG_ERROR, "%s: out of memory for %d tables\n", __func__, ntbls);
+    for (int i = 0; tblnames && i < ntbls; i++)
+        free(tblnames[i]);
+    free(tblnames);
+    free(dbnums);
+    free(dta);
+    *bdberr = BDBERR_MALLOC;
+    return -1;
+}
+
 /* updates the version number for a specified file
  * returns <0 if something fails or 0 on success
  * generally this is not called directly, usually bdb_new_file_index or data are

@@ -151,6 +151,7 @@ void berk_memp_sync_alarm_ms(int);
 #include "str_util.h" /* QUOTE */
 #include "machcache.h"
 #include "gen_shard.h"
+#include "catalog.h"
 
 #define tokdup strndup
 
@@ -2200,50 +2201,17 @@ int find_lua_sfunc(const char *name) { find_lua_func(name, s); }
 
 int find_lua_afunc(const char *name) { find_lua_func(name, a); }
 
-int llmeta_load_tables_older_versions(struct dbenv *dbenv, void *tran)
+/* The older schema versions, dbstore and table version of every table, once
+ * its files and the meta table are open */
+static int load_table_versions(struct dbenv *dbenv, tran_type *tran)
 {
-    int rc = 0, bdberr, dbnums[MAX_NUM_TABLES], fndnumtbls, i;
-    char *tblnames[MAX_NUM_TABLES];
-    dbtable *tbl;
-
-    /* nothing to do */
-    if (gbl_create_mode)
-        return 0;
-
-    /* re-load the tables from the low level metatable */
-    if (bdb_llmeta_get_tables(tran, tblnames, dbnums, MAX_NUM_TABLES,
-                              &fndnumtbls, &bdberr) ||
-        bdberr != BDBERR_NOERROR) {
-        logmsg(LOGMSG_ERROR, "couldn't load tables from low level meta table"
-                        "\n");
-        return 1;
-    }
-
-    for (i = 0; i < fndnumtbls; ++i) {
-        tbl = get_dbtable_by_name(tblnames[i]);
-        if (tbl == NULL) {
-            if (bdb_attr_get(thedb->bdb_attr, BDB_ATTR_IGNORE_BAD_TABLE)) {
-                logmsg(LOGMSG_ERROR, "ignoring missing table %s\n",
-                       tblnames[i]);
-                continue;
-            }
-            logmsg(LOGMSG_ERROR, "Can't find handle for table %s\n",
-                   tblnames[i]);
-            rc = -1;
-            goto cleanup;
-        }
-
-        if ((rc = load_csc2_versions(tbl, tran))) {
+    for (int i = 0; i < dbenv->num_dbs; i++) {
+        if (catalog_load_table_versions(tran, dbenv->dbs[i], !gbl_create_mode)) {
             logmsg(LOGMSG_ERROR, "Loading schema for some tables failed\n");
-            goto cleanup;
+            return -1;
         }
     }
-cleanup:
-    for (i = 0; i < fndnumtbls; ++i) {
-        free(tblnames[i]);
-    }
-
-    return rc;
+    return 0;
 }
 
 static int llmeta_load_queue(struct dbenv *dbenv, char *qname)
@@ -2409,22 +2377,6 @@ int llmeta_load_views(struct dbenv *dbenv, void *tran)
     return 0;
 }
 
-static inline int db_get_alias(void *tran, dbtable *tbl)
-{
-    char *sqlalias = NULL;
-    int rc;
-
-    rc = bdb_get_table_sqlalias_tran(tbl->tablename, tran, &sqlalias);
-    if (rc < 0)
-        return -1;
-    if (sqlalias) {
-        tbl->sqlaliasname = sqlalias;
-        logmsg(LOGMSG_INFO, "%s: found table %s alias %s\n", __func__,
-               tbl->tablename, tbl->sqlaliasname);
-    }
-    return 0;
-}
-
 static void init_static_table(struct dbenv *dbenv)
 {
     /* Initialize static table once */
@@ -2444,14 +2396,12 @@ static void init_static_table(struct dbenv *dbenv)
 static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
 {
     char *dbname = dbenv->envname;
-    int rc = 0, bdberr, dbnums[MAX_NUM_TABLES], fndnumtbls, i;
-    char *tblnames[MAX_NUM_TABLES];
+    int rc = 0, bdberr, *dbnums = NULL, fndnumtbls = 0, i;
+    char **tblnames = NULL;
     dbtable *tbl;
 
     /* load the tables from the low level metatable */
-    if (bdb_llmeta_get_tables(tran, tblnames, dbnums, MAX_NUM_TABLES,
-                              &fndnumtbls, &bdberr) ||
-        bdberr != BDBERR_NOERROR) {
+    if (bdb_llmeta_get_tables_alloc(tran, &tblnames, &dbnums, &fndnumtbls, &bdberr) || bdberr != BDBERR_NOERROR) {
         logmsg(LOGMSG_ERROR, "couldn't load tables from low level meta table"
                              "\n");
         return 1;
@@ -2469,7 +2419,6 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
     for (i = 0; i < fndnumtbls; ++i) {
         char *csc2text = NULL;
         int ver;
-        int bdberr;
 
         logmsg(LOGMSG_INFO, "%s loading table '%s'\n", __func__, tblnames[i]);
         /* if db number matches parent database db number then
@@ -2486,29 +2435,14 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
             break;
         }
 
-        /* get schema version from llmeta */
-        rc = bdb_get_csc2_highest(tran, tblnames[i], &ver, &bdberr);
-        if (rc) {
-            logmsg(LOGMSG_DEBUG, "%s get_csc2_highest for '%s' returns %d\n",
-                   __func__, tblnames[i], rc);
+        /* the latest version of the table, as a snapshot loads it too
+         * (snap_catalog.c) */
+        if ((rc = catalog_read_table_schema(tran, tblnames[i], &csc2text, &ver)) != 0)
             break;
-        }
-
-        logmsg(LOGMSG_DEBUG, "%s got version %d for table '%s'\n", __func__,
-               ver, tblnames[i]);
-
-        /* create latest version of db */
-        rc = get_csc2_file_tran(tblnames[i], ver, &csc2text, NULL, tran);
-        if (rc) {
-            logmsg(LOGMSG_ERROR, "get_csc2_file failed %s:%d\n", __FILE__, __LINE__);
-            break;
-        }
 
         struct errstat err = {0};
-        tbl = create_new_dbtable(dbenv, tblnames[i], csc2text, dbnums[i], 0, 0,
-                                 0, &err);
+        tbl = catalog_new_table(dbenv, tblnames[i], dbnums[i], csc2text, ver, 0, &err);
         free(csc2text);
-        csc2text = NULL;
         if (!tbl) {
             logmsg(LOGMSG_ERROR, "%s (%s:%d)\n", err.errstr, __FILE__,
                    __LINE__);
@@ -2516,29 +2450,14 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
             break;
         }
 
-        tbl->schema_version = ver;
-
-        rc = db_get_alias(tran, tbl);
-        if (rc) {
-            logmsg(LOGMSG_ERROR,
-                   "%s: failed to get sqlalias for table %s rc %d\n", __func__,
-                   tbl->tablename, rc);
+        if (catalog_load_table_meta(tran, tbl)) {
             rc = 1;
             break;
         }
-
-        /* A shard of a partitioned table has the partition name as an alias.
-         * Read the sharded table metadata. 
-         */
-        if (tbl->sqlaliasname) {
-            rc = gen_shard_update_inmem_db(tran, tbl, tbl->sqlaliasname);
-            if (rc) {
-                logmsg(LOGMSG_USER, "NOT UPDATING SHARD METADATA FOR TABLE %s\n", tbl->tablename);
-            }
-        }
         /* We only want to load older schema versions for ODH databases.  ODH
          * information is stored in the meta table (not the llmeta table), so
-         * it's not loaded yet.
+         * it's not loaded yet: load_table_versions() does, after the files
+         * and the meta table are open.
          */
 
         /* add to env */
@@ -2552,9 +2471,10 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
      * get_meta_int works */
     dbenv->num_dbs = fndnumtbls;
 
-    i = 0;
-    while (i < fndnumtbls)
-        free(tblnames[i++]);
+    for (i = 0; i < fndnumtbls; i++)
+        free(tblnames[i]);
+    free(tblnames);
+    free(dbnums);
 
     if (rc == 0) {
         rc = llmeta_load_views(dbenv, tran);
@@ -3618,21 +3538,6 @@ static int init_sqlite_tables(struct dbenv *dbenv)
     return 0;
 }
 
-static void load_dbstore_tableversion(struct dbenv *dbenv, tran_type *tran)
-{
-    int i;
-
-    for (i = 0; i < dbenv->num_dbs; i++) {
-        dbtable *tbl = dbenv->dbs[i];
-        update_dbstore(tbl);
-
-        tbl->tableversion = table_version_select(tbl, tran);
-        if (tbl->tableversion == -1) {
-            logmsg(LOGMSG_ERROR, "Failed reading table version\n");
-        }
-    }
-}
-
 static int create_db(char *dbname, char *dir) {
    int rc;
 
@@ -4488,13 +4393,11 @@ static int init(int argc, char **argv)
         return -1;
     }
 
-    if (llmeta_load_tables_older_versions(thedb, NULL)) {
-        logmsg(LOGMSG_FATAL, "llmeta_load_tables_older_versions failed\n");
+    if (load_table_versions(thedb, NULL)) {
+        logmsg(LOGMSG_FATAL, "load_table_versions failed\n");
         unlock_schema_lk();
         return -1;
     }
-
-    load_dbstore_tableversion(thedb, NULL);
 
     /* Started unconditionally (it is idle unless work is queued) so that
      * async_dist_commit can be toggled at runtime. */
@@ -6667,12 +6570,10 @@ retry_tran:
         abort();
     }
 
-    if (llmeta_load_tables_older_versions(thedb, tran)) {
-        logmsg(LOGMSG_FATAL, "llmeta_load_tables_older_versions failed\n");
+    if (load_table_versions(thedb, tran)) {
+        logmsg(LOGMSG_FATAL, "load_table_versions failed\n");
         abort();
     }
-
-    load_dbstore_tableversion(thedb, tran);
 
     /* Clean up */
     sqlthd = pthread_getspecific(query_info_key);
