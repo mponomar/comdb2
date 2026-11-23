@@ -92,21 +92,6 @@ int catalog_load_table_meta(tran_type *tran, struct dbtable *db, const char *ali
     return 0;
 }
 
-void catalog_free_table_meta(struct dbtable *db)
-{
-    for (uint32_t i = 0; db->dbnames && i < db->numdbs; i++)
-        free(db->dbnames[i]);
-    for (uint32_t i = 0; db->shardnames && i < db->numdbs; i++)
-        free(db->shardnames[i]);
-    for (uint32_t i = 0; db->columns && i < db->numcols; i++)
-        free(db->columns[i]);
-    free(db->dbnames);
-    free(db->shardnames);
-    free(db->columns);
-    db->dbnames = db->shardnames = db->columns = NULL;
-    db->numdbs = db->numcols = 0;
-}
-
 void catalog_load_table_skipscan(tran_type *tran, struct dbtable *db)
 {
     char *str = NULL;

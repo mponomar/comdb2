@@ -10167,7 +10167,7 @@ struct sfunc_key {
     char func_name[LLMETA_TBLLEN];
 };
 
-static int bdb_llmeta_get_lua_sfunc_flags(tran_type *tran, char *func, int **flags, int *bdberr)
+static int bdb_llmeta_get_lua_sfunc_flags(tran_type *tran, char *func, int *flags, int *bdberr)
 {
     union {
         struct sfunc_key skey;
@@ -10179,11 +10179,14 @@ static int bdb_llmeta_get_lua_sfunc_flags(tran_type *tran, char *func, int **fla
 
     int ** iflags = NULL;
     int rc = kv_get(tran, &u, LLMETA_IXLEN, (void ***)&iflags, &num, bdberr);
-    if (!rc && (num == 1) && iflags) {
-        *flags = *iflags;
+    if (!rc && (num == 1) && iflags && iflags[0]) {
+        *flags = *iflags[0];
     } else {
         rc = 1000 + rc;
     }
+    for (int i = 0; iflags && i < num; i++)
+        free(iflags[i]);
+    free(iflags);
 
     return rc;
 }
@@ -10216,7 +10219,7 @@ static int bdb_llmeta_del_lua_sfunc_flag(char *func, int *bdberr)
 int bdb_llmeta_get_lua_sfuncs_tran(tran_type *tran, void *sfuncs, int *bdberr)
 {
     char **funcs = NULL;
-    int *flags = NULL;
+    int flags = 0;
     int num = 0;
     int rc = bdb_kv_get(tran, LLMETA_LUA_SFUNC, &funcs, &num, bdberr);
 
@@ -10225,10 +10228,10 @@ int bdb_llmeta_get_lua_sfuncs_tran(tran_type *tran, void *sfuncs, int *bdberr)
         sfunc->name = funcs[i];
         sfunc->flags = 0;
         /** Note: Can't fetch flags failure is being ignored to maintain backward compatibility. **/
-        if ((bdb_llmeta_get_lua_sfunc_flags(tran, funcs[i], &flags, bdberr) != 0) || !flags) {
+        if (bdb_llmeta_get_lua_sfunc_flags(tran, funcs[i], &flags, bdberr) != 0) {
             logmsg(LOGMSG_WARN, "%s: failed fetching flags for lua sfunc %d\n", __func__, rc);
         } else {
-            sfunc->flags = *flags;
+            sfunc->flags = flags;
         }
         listc_atl(sfuncs, sfunc);
     }

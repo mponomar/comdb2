@@ -846,8 +846,6 @@ char *gbl_cdb2api_policy_override = NULL;
 int close_all_dbs_tran(tran_type *tran);
 
 int open_all_dbs_tran(void *tran);
-int reload_lua_sfuncs();
-int reload_lua_afuncs();
 void oldfile_clear(void);
 
 inline int getkeyrecnums(const dbtable *tbl, int ixnum)
@@ -2461,6 +2459,18 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran, char **timepart_s
     free_view_hash(dbenv->view_hash);
     dbenv->view_hash = cat.view_hash;
     cat.view_hash = NULL;
+
+    /* the lua sql functions, in llmeta order */
+    struct lua_func_t *func;
+    lua_func_list_free(&dbenv->lua_sfuncs);
+    while ((func = listc_rtl(&cat.lua_sfuncs)) != NULL)
+        listc_abl(&dbenv->lua_sfuncs, func);
+    lua_func_list_free(&dbenv->lua_afuncs);
+    while ((func = listc_rtl(&cat.lua_afuncs)) != NULL)
+        listc_abl(&dbenv->lua_afuncs, func);
+    logmsg(LOGMSG_INFO, "loaded num_lua_sfuncs:%d num_lua_afuncs:%d\n", listc_size(&dbenv->lua_sfuncs),
+           listc_size(&dbenv->lua_afuncs));
+
     *timepart_str = cat.timepart_str;
     cat.timepart_str = NULL;
     rc = 0;
@@ -2867,8 +2877,13 @@ int lua_func_list_free(void * list) {
 
     /* free each item */
     LISTC_FOR_EACH_SAFE(list_ptr, item, tmp, lnk)
-    /* remove and free item */
-    free(listc_rfl(list, item));
+    {
+        /* remove and free item.  The sqlite handles registered copies of
+         * the names (register_lua_sfuncs()). */
+        listc_rfl(list, item);
+        free(item->name);
+        free(item);
+    }
 
     listc_init(list, offsetof(struct lua_func_t, lnk));
     return 0;
@@ -4302,17 +4317,7 @@ static int init(int argc, char **argv)
             return -1;
         }
 
-        if (llmeta_load_lua_sfuncs()) {
-            logmsg(LOGMSG_FATAL, "could not load lua funcs from llmeta\n");
-            unlock_schema_lk();
-            return -1;
-        }
-
-        if (llmeta_load_lua_afuncs()) {
-            logmsg(LOGMSG_FATAL, "could not load lua aggs from llmeta\n");
-            unlock_schema_lk();
-            return -1;
-        }
+        /* the lua sql functions: llmeta_load_tables() */
 
         load_aliases_from_llmeta();
         /* if we are repopulating the .lrl with the table definitions */
@@ -6543,15 +6548,9 @@ retry_tran:
     bdb_get_genid_format(&format, &bdberr);
     bdb_genid_set_format(thedb->bdb_env, format);
 
-    if (reload_lua_sfuncs()) {
-        logmsg(LOGMSG_FATAL, "could not load lua funcs from llmeta\n");
-        abort();
-    }
-
-    if (reload_lua_afuncs()) {
-        logmsg(LOGMSG_FATAL, "could not load lua aggs from llmeta\n");
-        abort();
-    }
+    /* llmeta_load_tables() loaded the lua sql functions: the procedures
+     * cached by the sql threads are stale */
+    ++gbl_lua_version;
 
     if ((rc = db_finalize_and_sanity_checks(thedb)) != 0) {
         logmsg(LOGMSG_FATAL, "%s: db_finalize_and_sanity_checks returns %d\n",

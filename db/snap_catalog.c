@@ -180,7 +180,6 @@ static void close_old_table(struct dbtable *db)
     delete_schema(db->tag_tablename);
     free(db->tag_tablename);
     db->tag_tablename = NULL;
-    catalog_free_table_meta(db);
     freedb(db);
     free(db);
 }

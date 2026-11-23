@@ -6176,23 +6176,29 @@ void freeschema(struct schema *schema, int free_ix)
     free(schema);
 }
 
+static void free_shard_meta(uint32_t numdbs, char **dbnames, char **shardnames, uint32_t numcols, char **columns)
+{
+    for (uint32_t i = 0; dbnames && i < numdbs; i++)
+        free(dbnames[i]);
+    for (uint32_t i = 0; shardnames && i < numdbs; i++)
+        free(shardnames[i]);
+    for (uint32_t i = 0; columns && i < numcols; i++)
+        free(columns[i]);
+    free(dbnames);
+    free(shardnames);
+    free(columns);
+}
+
 void freedb_int(dbtable *db, dbtable *replace)
 {
     int i;
     int dbs_idx;
     char *sqlaliasname = db->sqlaliasname;
     const char *timepartition_name = db->timepartition_name;
-    char **dbnames = alloca(sizeof(char*) * db->numdbs);
-    for (i = 0; i < db->numdbs; i++)
-        dbnames[i] = db->dbnames[i];
-
-    char **columns = alloca(sizeof(char*) * db->numcols);
-    for (i=0; i < db->numcols; i++)
-        columns[i] = db->columns[i];
-
-    /* generic shard map; a table rebuilt from its csc2 has none */
+    /* the generic shard metadata: db owns it, and keeps it through a
+     * replace, as it keeps its alias */
     uint32_t numdbs = db->numdbs, numcols = db->numcols;
-    char **dbnames_arr = db->dbnames, **columns_arr = db->columns, **shardnames = db->shardnames;
+    char **dbnames = db->dbnames, **columns = db->columns, **shardnames = db->shardnames;
 
     dbs_idx = db->dbs_idx;
 
@@ -6207,12 +6213,7 @@ void freedb_int(dbtable *db, dbtable *replace)
 
     if (!replace) {
         free(sqlaliasname);
-        for (i = 0; i < db->numdbs; i++) {
-            free(dbnames[i]);
-        }
-        for (i = 0; i < db->numcols; i++) {
-            free(columns[i]);
-        }
+        free_shard_meta(numdbs, dbnames, shardnames, numcols, columns);
         /* NULL if the locks moved to another table */
         dbtable_free_locks(db);
     }
@@ -6298,7 +6299,7 @@ void freedb_int(dbtable *db, dbtable *replace)
         db->timepartition_name = timepartition_name;
         /* keep the shard map, as sqlaliasname; free a map replace brought */
         if (numdbs) {
-            if (db->dbnames != dbnames_arr) {
+            if (db->dbnames != dbnames) {
                 for (i = 0; i < db->numdbs; i++)
                     free(db->dbnames[i]);
                 free(db->dbnames);
@@ -6309,17 +6310,17 @@ void freedb_int(dbtable *db, dbtable *replace)
                 free(db->shardnames);
             }
             db->numdbs = numdbs;
-            db->dbnames = dbnames_arr;
+            db->dbnames = dbnames;
             db->shardnames = shardnames;
         }
         if (numcols) {
-            if (db->columns != columns_arr) {
+            if (db->columns != columns) {
                 for (i = 0; i < db->numcols; i++)
                     free(db->columns[i]);
                 free(db->columns);
             }
             db->numcols = numcols;
-            db->columns = columns_arr;
+            db->columns = columns;
         }
     }
 }

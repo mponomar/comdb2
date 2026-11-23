@@ -93,11 +93,6 @@ struct dbtable *catalog_new_table(struct dbenv *dbenv, const char *name, int dbn
  * its sharded table */
 int catalog_load_table_meta(tran_type *tran, struct dbtable *db, const char *alias);
 
-/* Free what catalog_load_table_meta() read into db, except its alias, which
- * freedb() frees.  freedb() leaves the shard metadata: a schema change can
- * copy a dbtable, and the copies share it. */
-void catalog_free_table_meta(struct dbtable *db);
-
 /* The options of db, from the meta table: ondisk header, compression,
  * instant schema change, inplace updates, skipscan.  Tells bdb, so call
  * before reading db. */
