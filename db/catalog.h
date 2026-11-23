@@ -31,10 +31,44 @@
  */
 
 #include <bdb_api.h>
+#include <plhash_glue.h>
 
 struct dbenv;
 struct dbtable;
 struct errstat;
+
+/*
+ * What llmeta names through a tran: the tables, the views and the time
+ * partitions.  catalog_read_meta() reads the views and the time partitions,
+ * then catalog_read_tables() reads the tables and has a loader make each.
+ */
+struct catalog_table {
+    char *name;
+    int dbnum;
+    char *alias;        /* its sql name, if not name: the loader may set it */
+    struct dbtable *db; /* what the loader made */
+    void *priv;         /* the loader's */
+};
+
+struct catalog {
+    int ntables;
+    struct catalog_table *tables; /* in llmeta order */
+    hash_t *view_hash;            /* the views */
+    char *timepart_str;           /* the time partitions, serialized; NULL: none */
+};
+
+int catalog_read_meta(tran_type *tran, struct catalog *cat);
+
+/* Make t->db, from the schema csc2 of version version: 0 on success */
+typedef int (*catalog_table_fn)(void *arg, tran_type *tran, struct catalog_table *t, const char *csc2, int version);
+
+/* Read the tables into cat, and have fn make each.  On failure, cat has the
+ * tables read so far. */
+int catalog_read_tables(tran_type *tran, struct catalog *cat, catalog_table_fn fn, void *arg);
+
+/* Free what catalog_read_meta() and catalog_read_tables() read, but not the
+ * tables the loader made: the caller owns them */
+void catalog_clear(struct catalog *cat);
 
 /* The highest csc2 version of table name and its text, which the caller
  * frees */
@@ -46,9 +80,10 @@ int catalog_read_table_schema(tran_type *tran, const char *name, char **csc2, in
 struct dbtable *catalog_new_table(struct dbenv *dbenv, const char *name, int dbnum, const char *csc2, int version,
                                   int private_tags, struct errstat *err);
 
-/* The llmeta settings of db that do not need its files: its sql alias and,
- * for a shard, the metadata of its sharded table */
-int catalog_load_table_meta(tran_type *tran, struct dbtable *db);
+/* The llmeta settings of db that do not need its files: its sql alias
+ * (alias, as catalog_read_tables() read it) and, for a shard, the metadata of
+ * its sharded table */
+int catalog_load_table_meta(tran_type *tran, struct dbtable *db, const char *alias);
 
 /* Free what catalog_load_table_meta() read into db, except its alias, which
  * freedb() frees.  freedb() leaves the shard metadata: a schema change can

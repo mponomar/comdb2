@@ -11494,7 +11494,8 @@ struct llmeta_view_key {
 };
 
 /* Fetch all view names */
-int bdb_get_view_names(tran_type *t, char **names, int *num)
+/* The names of the views, in *names, which the caller frees with each name */
+int bdb_get_view_names(tran_type *t, char ***names, int *num)
 {
     union {
         struct llmeta_view_key key;
@@ -11503,18 +11504,27 @@ int bdb_get_view_names(tran_type *t, char **names, int *num)
     int rc, n, bdberr;
     llmetakey_t k;
 
+    *names = NULL;
+    *num = 0;
     k = htonl(LLMETA_VIEW);
     rc = kv_get_keys(t, &k, sizeof(k), (void ***)&v, &n, &bdberr);
-    if (rc || (n == 0)) {
-        *num = 0;
+    if (rc || (n == 0))
         return rc;
-    }
 
+    char **out = calloc(n, sizeof(char *));
     for (int i = 0; i < n; ++i) {
-        names[i] = strdup(v[i]->key.view_name);
+        if (out && (out[i] = strdup(v[i]->key.view_name)) == NULL) {
+            for (int j = 0; j < i; j++)
+                free(out[j]);
+            free(out);
+            out = NULL;
+        }
         free(v[i]);
     }
     free(v);
+    if (out == NULL)
+        return -1;
+    *names = out;
     *num = n;
     return rc;
 }

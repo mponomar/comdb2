@@ -22,10 +22,12 @@
 #include "comdb2_atomic.h"
 #include "gen_shard.h"
 #include "catalog.h"
+#include "views.h"
 #include <bdb_api.h>
 #include <ctrace.h>
 #include <logmsg.h>
 #include <sys_wrap.h>
+#include <plhash_glue.h>
 
 extern pthread_mutex_t csc2_subsystem_mtx;
 
@@ -73,18 +75,13 @@ struct dbtable *catalog_new_table(struct dbenv *dbenv, const char *name, int dbn
     return db;
 }
 
-int catalog_load_table_meta(tran_type *tran, struct dbtable *db)
+int catalog_load_table_meta(tran_type *tran, struct dbtable *db, const char *alias)
 {
-    char *sqlalias = NULL;
-
-    if (bdb_get_table_sqlalias_tran(db->tablename, tran, &sqlalias) < 0) {
-        logmsg(LOGMSG_ERROR, "%s: cannot read the sql alias of table %s\n", __func__, db->tablename);
-        return -1;
-    }
-    if (sqlalias) {
+    if (alias) {
         free(db->sqlaliasname);
-        db->sqlaliasname = sqlalias;
-        logmsg(LOGMSG_INFO, "%s: found table %s alias %s\n", __func__, db->tablename, sqlalias);
+        if ((db->sqlaliasname = strdup(alias)) == NULL)
+            return -1;
+        logmsg(LOGMSG_INFO, "%s: found table %s alias %s\n", __func__, db->tablename, alias);
 
         /* A shard of a partitioned table has the partition name as an alias.
          * Read the sharded table metadata.  A time partition shard has none. */
@@ -182,4 +179,79 @@ int catalog_load_table_versions(tran_type *tran, struct dbtable *db, int version
     if (db->tableversion == -1)
         logmsg(LOGMSG_ERROR, "%s: cannot read the table version of table %s\n", __func__, db->tablename);
     return 0;
+}
+
+int catalog_read_meta(tran_type *tran, struct catalog *cat)
+{
+    /* the time partitions: a partition can change without a table changing
+     * (the shard list of a rollout, the retention) */
+    if (views_read_all_views_tran(tran, &cat->timepart_str) < 0) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the time partitions\n", __func__);
+        return -1;
+    }
+    if ((cat->view_hash = llmeta_read_views(tran)) == NULL) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the views\n", __func__);
+        return -1;
+    }
+    return 0;
+}
+
+int catalog_read_tables(tran_type *tran, struct catalog *cat, catalog_table_fn fn, void *arg)
+{
+    char **names = NULL;
+    int *dbnums = NULL;
+    int ntables = 0, bdberr, rc = -1;
+
+    if (bdb_llmeta_get_tables_alloc(tran, &names, &dbnums, &ntables, &bdberr) || bdberr != BDBERR_NOERROR) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the tables, bdberr %d\n", __func__, bdberr);
+        return -1;
+    }
+    if (ntables && (cat->tables = calloc(ntables, sizeof(*cat->tables))) == NULL)
+        goto done;
+
+    for (int i = 0; i < ntables; i++) {
+        struct catalog_table *t = &cat->tables[i];
+        char *csc2 = NULL;
+        int version;
+
+        t->name = names[i];
+        names[i] = NULL;
+        t->dbnum = dbnums[i];
+        cat->ntables++;
+
+        if (bdb_get_table_sqlalias_tran(t->name, tran, &t->alias) < 0) {
+            logmsg(LOGMSG_ERROR, "%s: cannot read the sql alias of table %s\n", __func__, t->name);
+            goto done;
+        }
+        if (catalog_read_table_schema(tran, t->name, &csc2, &version))
+            goto done;
+        int fnrc = fn(arg, tran, t, csc2, version);
+        free(csc2);
+        if (fnrc)
+            goto done;
+    }
+    rc = 0;
+
+done:
+    for (int i = 0; i < ntables; i++)
+        free(names[i]);
+    free(names);
+    free(dbnums);
+    return rc;
+}
+
+void catalog_clear(struct catalog *cat)
+{
+    for (int i = 0; i < cat->ntables; i++) {
+        free(cat->tables[i].name);
+        free(cat->tables[i].alias);
+    }
+    free(cat->tables);
+    cat->tables = NULL;
+    cat->ntables = 0;
+    if (cat->view_hash)
+        free_view_hash(cat->view_hash);
+    cat->view_hash = NULL;
+    free(cat->timepart_str);
+    cat->timepart_str = NULL;
 }

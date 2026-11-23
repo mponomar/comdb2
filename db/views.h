@@ -120,7 +120,7 @@ extern int gbl_debug_sleep_in_rollout;
  * Initialize the views
  *
  */
-timepart_views_t *timepart_views_init(struct dbenv *dbenv);
+timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str);
 
 /**
  * Process a cson command
@@ -213,7 +213,7 @@ int views_read_all_views_tran(void *tran, char **out);
  * Create in-memory view set corresponding to the llmeta saved value
  *
  */
-timepart_views_t *views_create_all_views(void);
+timepart_views_t *views_create_all_views(const char *views_str);
 
 /**
  * Create a view set from the llmeta cson representation views_str (NULL: no

@@ -2317,20 +2317,16 @@ static int llmeta_reload_queues(struct dbenv *dbenv)
 
 hash_t *llmeta_read_views(void *tran)
 {
-    int bdberr = 0;
-    char *view_names[MAX_NUM_VIEWS];
+    char **view_names = NULL;
     char *view_def;
     int view_count = 0;
     hash_t *view_hash;
 
     view_hash = hash_init_strcaseptr(offsetof(struct dbview, view_name));
 
-    /* load the tables from the low level metatable */
-    if (bdb_get_view_names(tran, (char **)view_names, &view_count)) {
-        logmsg(
-            LOGMSG_ERROR,
-            "couldn't load view names from low level meta table (bdberr: %d)\n",
-            bdberr);
+    /* load the views from the low level metatable */
+    if (bdb_get_view_names(tran, &view_names, &view_count)) {
+        logmsg(LOGMSG_ERROR, "couldn't load view names from low level meta table\n");
         free_view_hash(view_hash);
         return NULL;
     }
@@ -2344,10 +2340,8 @@ hash_t *llmeta_read_views(void *tran)
         }
 
         if (bdb_get_view(tran, view_names[i], &view_def)) {
-            logmsg(LOGMSG_ERROR,
-                   "couldn't load view definition from low level meta table "
-                   "(bdberr: %d)\n",
-                   bdberr);
+            logmsg(LOGMSG_ERROR, "couldn't load view definition of %s from low level meta table\n",
+                   view_names[i]);
             free(view);
             goto err;
         }
@@ -2357,25 +2351,18 @@ hash_t *llmeta_read_views(void *tran)
         view->view_def = view_def;
         hash_add(view_hash, view);
     }
+    free(view_names);
     return view_hash;
 
 err:
     for (int i = 0; i < view_count; i++) {
         free(view_names[i]);
     }
+    free(view_names);
     free_view_hash(view_hash);
     return NULL;
 }
 
-int llmeta_load_views(struct dbenv *dbenv, void *tran)
-{
-    hash_t *view_hash = llmeta_read_views(tran);
-    if (view_hash == NULL)
-        return 1;
-    free_view_hash(thedb->view_hash);
-    thedb->view_hash = view_hash;
-    return 0;
-}
 
 static void init_static_table(struct dbenv *dbenv)
 {
@@ -2393,101 +2380,98 @@ static void init_static_table(struct dbenv *dbenv)
 
 /* gets the table names and dbnums from the low level meta table and sets up the
  * dbenv accordingly.  returns 0 on success and anything else otherwise */
-static int llmeta_load_tables(struct dbenv *dbenv, void *tran)
+int llmeta_load_views(struct dbenv *dbenv, void *tran)
 {
-    char *dbname = dbenv->envname;
-    int rc = 0, bdberr, *dbnums = NULL, fndnumtbls = 0, i;
-    char **tblnames = NULL;
-    dbtable *tbl;
+    hash_t *view_hash = llmeta_read_views(tran);
+    if (view_hash == NULL)
+        return 1;
+    free_view_hash(dbenv->view_hash);
+    dbenv->view_hash = view_hash;
+    return 0;
+}
 
-    /* load the tables from the low level metatable */
-    if (bdb_llmeta_get_tables_alloc(tran, &tblnames, &dbnums, &fndnumtbls, &bdberr) || bdberr != BDBERR_NOERROR) {
-        logmsg(LOGMSG_ERROR, "couldn't load tables from low level meta table"
-                             "\n");
+/* Make each table llmeta names, as a snapshot makes the tables that changed
+ * since it started (snap_catalog.c) */
+static int load_table(void *arg, tran_type *tran, struct catalog_table *t, const char *csc2, int version)
+{
+    struct dbenv *dbenv = arg;
+    struct errstat err = {0};
+
+    logmsg(LOGMSG_INFO, "%s loading table '%s'\n", __func__, t->name);
+    /* if db number matches parent database db number then
+     * table name must match parent database name.  otherwise
+     * we get mysterious failures to receive qtraps (setting
+     * taskname to something not our task name causes initque
+     * to fail, and the ldgblzr papers over this) */
+    if (dbenv->dbnum && t->dbnum == dbenv->dbnum && strcasecmp(dbenv->envname, t->name) != 0) {
+        logmsg(LOGMSG_ERROR, "Table %s has same db number as parent database but different name\n", t->name);
         return 1;
     }
+
+    t->db = catalog_new_table(dbenv, t->name, t->dbnum, csc2, version, 0, &err);
+    if (t->db == NULL) {
+        logmsg(LOGMSG_ERROR, "%s (%s:%d)\n", err.errstr, __FILE__, __LINE__);
+        return 1;
+    }
+    /* We only want to load older schema versions for ODH databases.  ODH
+     * information is stored in the meta table (not the llmeta table), so it's
+     * not loaded yet: load_table_versions() does, after the files and the meta
+     * table are open. */
+    return catalog_load_table_meta(tran, t->db, t->alias);
+}
+
+/* Load the tables and the views from llmeta, and return the time partitions,
+ * serialized, in *timepart_str for llmeta_load_timepart() */
+static int llmeta_load_tables(struct dbenv *dbenv, void *tran, char **timepart_str)
+{
+    struct catalog cat = {0};
+    int rc = 1;
+
+    *timepart_str = NULL;
 
     /* set generic settings, likely already set when env was opened, but make
      * sure */
     bdb_attr_set(dbenv->bdb_attr, BDB_ATTR_GENIDS, 1);
     init_static_table(dbenv);
 
+    if (catalog_read_meta(tran, &cat) || catalog_read_tables(tran, &cat, load_table, dbenv)) {
+        logmsg(LOGMSG_ERROR, "couldn't load tables from low level meta table\n");
+        goto done;
+    }
+
     /* make room for dbs */
-    dbenv->dbs = realloc(dbenv->dbs, fndnumtbls * sizeof(dbtable *));
-    bzero(dbenv->dbs, fndnumtbls * sizeof(dbtable *));
-
-    for (i = 0; i < fndnumtbls; ++i) {
-        char *csc2text = NULL;
-        int ver;
-
-        logmsg(LOGMSG_INFO, "%s loading table '%s'\n", __func__, tblnames[i]);
-        /* if db number matches parent database db number then
-         * table name must match parent database name.  otherwise
-         * we get mysterious failures to receive qtraps (setting
-         * taskname to something not our task name causes initque
-         * to fail, and the ldgblzr papers over this) */
-        if (dbenv->dbnum && dbnums[i] == dbenv->dbnum &&
-            strcasecmp(dbname, tblnames[i]) != 0) {
-            logmsg(LOGMSG_ERROR, "Table %s has same db number as parent database but "
-                   "different name\n",
-                   tblnames[i]);
-            rc = 1;
-            break;
-        }
-
-        /* the latest version of the table, as a snapshot loads it too
-         * (snap_catalog.c) */
-        if ((rc = catalog_read_table_schema(tran, tblnames[i], &csc2text, &ver)) != 0)
-            break;
-
-        struct errstat err = {0};
-        tbl = catalog_new_table(dbenv, tblnames[i], dbnums[i], csc2text, ver, 0, &err);
-        free(csc2text);
-        if (!tbl) {
-            logmsg(LOGMSG_ERROR, "%s (%s:%d)\n", err.errstr, __FILE__,
-                   __LINE__);
-            rc = 1;
-            break;
-        }
-
-        if (catalog_load_table_meta(tran, tbl)) {
-            rc = 1;
-            break;
-        }
-        /* We only want to load older schema versions for ODH databases.  ODH
-         * information is stored in the meta table (not the llmeta table), so
-         * it's not loaded yet: load_table_versions() does, after the files
-         * and the meta table are open.
-         */
-
-        /* add to env */
+    dbenv->dbs = realloc(dbenv->dbs, cat.ntables * sizeof(dbtable *));
+    bzero(dbenv->dbs, cat.ntables * sizeof(dbtable *));
+    for (int i = 0; i < cat.ntables; i++) {
+        dbtable *tbl = cat.tables[i].db;
+        cat.tables[i].db = NULL;
         tbl->dbs_idx = i;
         dbenv->dbs[i] = tbl;
-        /* Add table to the hash. */
         _db_hash_add(tbl);
     }
-
     /* we have to do this after all the meta table lookups so that the hack in
      * get_meta_int works */
-    dbenv->num_dbs = fndnumtbls;
+    dbenv->num_dbs = cat.ntables;
 
-    for (i = 0; i < fndnumtbls; i++)
-        free(tblnames[i]);
-    free(tblnames);
-    free(dbnums);
+    free_view_hash(dbenv->view_hash);
+    dbenv->view_hash = cat.view_hash;
+    cat.view_hash = NULL;
+    *timepart_str = cat.timepart_str;
+    cat.timepart_str = NULL;
+    rc = 0;
 
-    if (rc == 0) {
-        rc = llmeta_load_views(dbenv, tran);
-    }
-
+done:
+    /* the tables made before a failure: startup and reload stop */
+    catalog_clear(&cat);
     return rc;
 }
 
-int llmeta_load_timepart(struct dbenv *dbenv)
+/* timepart_str: what llmeta_load_tables() returned */
+int llmeta_load_timepart(struct dbenv *dbenv, const char *timepart_str)
 {
     /* We need to do this before resuming schema change, if any */
     logmsg(LOGMSG_INFO, "Reloading time partitions\n");
-    dbenv->timepart_views = timepart_views_init(dbenv);
+    dbenv->timepart_views = timepart_views_init(dbenv, timepart_str);
 
     return thedb->timepart_views ? 0 : -1;
 }
@@ -4290,14 +4274,17 @@ static int init(int argc, char **argv)
            we don't race with a schema change from master (at this point
            environment is opened, but files are not !*/
 
-        if (llmeta_load_tables(thedb, NULL)) {
+        char *timepart_str = NULL;
+        if (llmeta_load_tables(thedb, NULL, &timepart_str)) {
             logmsg(LOGMSG_FATAL, "could not load tables from the low level meta "
                             "table\n");
             unlock_schema_lk();
             return -1;
         }
 
-        if (llmeta_load_timepart(thedb)) {
+        rc = llmeta_load_timepart(thedb, timepart_str);
+        free(timepart_str);
+        if (rc) {
             logmsg(LOGMSG_ERROR, "could not load time partitions\n");
             unlock_schema_lk();
             return -1;
@@ -6527,13 +6514,16 @@ retry_tran:
         bdb_attr_set(thedb->bdb_attr, BDB_ATTR_BLOBSTRIPE, gbl_blobstripe);
     }
 
-    if (llmeta_load_tables(thedb, tran)) {
+    char *timepart_str = NULL;
+    if (llmeta_load_tables(thedb, tran, &timepart_str)) {
         logmsg(LOGMSG_FATAL, "could not load tables from the low level meta "
                              "table\n");
         abort();
     }
 
-    if (llmeta_load_timepart(thedb)) {
+    rc = llmeta_load_timepart(thedb, timepart_str);
+    free(timepart_str);
+    if (rc) {
         logmsg(LOGMSG_ERROR, "could not load time partitions\n");
         abort();
     }

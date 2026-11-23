@@ -198,7 +198,7 @@ char *timepart_event_describe(sched_if_t *_, cron_event_t *event)
  * Initialize the views
  *
  */
-timepart_views_t *timepart_views_init(struct dbenv *dbenv)
+timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str)
 {
     sched_if_t tpt_cron = {0};
     struct errstat xerr = {0};
@@ -218,8 +218,8 @@ timepart_views_t *timepart_views_init(struct dbenv *dbenv)
             return NULL;
     }
 
-    /* read the llmeta views, if any */
-    timepart_views_t *views = views_create_all_views();
+    /* the time partitions in llmeta, if any (catalog_read_meta()) */
+    timepart_views_t *views = views_create_all_views(views_str);
     if (!views)
         return NULL;
     if (!dbenv->timepart_views) {

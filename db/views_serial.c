@@ -379,12 +379,10 @@ error:
  * Process all views from llmeta
  *
  */
-timepart_views_t *views_create_all_views(void)
+timepart_views_t *views_create_all_views(const char *views_str)
 {
-    char *views_str;
     timepart_views_t *ret;
 
-    views_str = views_read_all_views();
     if (!views_str) {
         ret = (timepart_views_t *)calloc(1, sizeof(timepart_views_t));
         if (ret) {

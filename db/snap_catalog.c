@@ -79,23 +79,20 @@ struct snap_table {
     int refs;
 };
 
-struct snap_catalog_ent {
-    char *name;
-    char *alias; /* sql name, if not name */
-    struct snap_table *old; /* NULL: the current table */
-};
-
+/* The tables of a snapshot: what llmeta named at the start LSN
+ * (catalog_read_meta(), catalog_read_tables()).  Each table is the current
+ * table (priv NULL) or an old table (priv: its struct snap_table), and its
+ * alias is its sql name, from llmeta or from its time partition. */
 struct snap_catalog {
     uint64_t id;
     int64_t sc_gen;  /* sc_gen when built */
     int dbopen_gen;
     int failed;      /* the tables as of the start LSN cannot be read */
-    int nents;       /* 0: the snapshot sees the current tables */
-    struct snap_catalog_ent *ents;
+    int active;      /* 0: the snapshot sees the current tables */
+    struct catalog cat;
     master_entry_t *master;
     int nmaster;
-    timepart_views_t *views; /* the time partitions */
-    hash_t *view_hash;       /* the views */
+    timepart_views_t *views; /* the time partitions, from cat.timepart_str */
 };
 
 /* every committed schema change is before sc_lsn; unknown while
@@ -175,37 +172,39 @@ static void close_old_table(struct dbtable *db)
     free(db);
 }
 
-/* Table name, number dbnum, with sql name alias, schema csc2 and version
- * csc2_vers, without files, loaded as startup loads a table (catalog.c) */
-static struct dbtable *new_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+/* Table t, with schema csc2 of version csc2_vers, without files, made as
+ * startup makes a table (load_table()).  tpalias: its sql name from its time
+ * partition, if llmeta has no alias for it. */
+static struct dbtable *new_old_table(tran_type *tran, const struct catalog_table *t, const char *tpalias,
                                      const char *csc2, int csc2_vers)
 {
     struct errstat err = {0};
 
     /* the tags of the table are under a name of its own */
-    struct dbtable *db = catalog_new_table(thedb, name, dbnum, csc2, csc2_vers, 1, &err);
+    struct dbtable *db = catalog_new_table(thedb, t->name, t->dbnum, csc2, csc2_vers, 1, &err);
     if (db == NULL) {
-        logmsg(LOGMSG_ERROR, "%s: table %s version %d: %s\n", __func__, name, csc2_vers, err.errstr);
+        logmsg(LOGMSG_ERROR, "%s: table %s version %d: %s\n", __func__, t->name, csc2_vers, err.errstr);
         return NULL;
     }
-    if (catalog_load_table_meta(tran, db)) {
+    if (catalog_load_table_meta(tran, db, t->alias)) {
         close_old_table(db);
         return NULL;
     }
-    /* the alias of a time partition shard is not in llmeta (see
-     * timepart_views_sqlalias()) */
-    if (db->sqlaliasname == NULL && alias)
-        db->sqlaliasname = strdup(alias);
+    /* the current table gets this name when it is looked up (see
+     * _table_alias_fallback()) */
+    if (db->sqlaliasname == NULL && tpalias)
+        db->sqlaliasname = strdup(tpalias);
     return db;
 }
 
-/* Open table name as llmeta names it through tran: see new_old_table() */
-static struct dbtable *open_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+/* Open table t as llmeta names it through tran: see new_old_table() */
+static struct dbtable *open_old_table(tran_type *tran, const struct catalog_table *t, const char *tpalias,
                                       const char *csc2, int csc2_vers)
 {
+    const char *name = t->name;
     int bdberr;
 
-    struct dbtable *db = new_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
+    struct dbtable *db = new_old_table(tran, t, tpalias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
 
@@ -237,14 +236,14 @@ err:
 /* Table name as of a snapshot when its files do not open: sqlite knows it,
  * and a statement that uses it fails.  Not shared: it has no files to hold
  * open. */
-static struct snap_table *unavailable_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+static struct snap_table *unavailable_table(tran_type *tran, const struct catalog_table *t, const char *tpalias,
                                             const char *csc2, int csc2_vers)
 {
-    struct dbtable *db = new_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
+    struct dbtable *db = new_old_table(tran, t, tpalias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
     if (create_datacopy_array(db) || create_sqlmaster_record(db, NULL)) {
-        logmsg(LOGMSG_ERROR, "%s: table %s: cannot create sql schema\n", __func__, name);
+        logmsg(LOGMSG_ERROR, "%s: table %s: cannot create sql schema\n", __func__, t->name);
         close_old_table(db);
         return NULL;
     }
@@ -253,17 +252,19 @@ static struct snap_table *unavailable_table(tran_type *tran, const char *name, i
         close_old_table(db);
         return NULL;
     }
-    st->name = strdup(name);
+    st->name = strdup(t->name);
     st->db = db;
     st->refs = 1;
     return st;
 }
 
-/* Return a reference to table name as llmeta names it through tran */
-static struct snap_table *get_old_table(tran_type *tran, const char *name, int dbnum, const char *alias,
+/* Return a reference to table t as llmeta names it through tran: see
+ * new_old_table() */
+static struct snap_table *get_old_table(tran_type *tran, const struct catalog_table *t, const char *tpalias,
                                         const char *csc2, int csc2_vers)
 {
     const int dbopen_gen = bdb_get_dbopen_gen();
+    const char *name = t->name, *alias = t->alias ? t->alias : tpalias;
     struct snap_table *st;
 
     Pthread_mutex_lock(&snap_tables_lk);
@@ -278,7 +279,7 @@ static struct snap_table *get_old_table(tran_type *tran, const char *name, int d
     if (st)
         return st;
 
-    struct dbtable *db = open_old_table(tran, name, dbnum, alias, csc2, csc2_vers);
+    struct dbtable *db = open_old_table(tran, t, tpalias, csc2, csc2_vers);
     if (db == NULL)
         return NULL;
     st = calloc(1, sizeof(*st));
@@ -327,23 +328,17 @@ static void put_old_table(struct snap_table *st)
 /* Make cat the current tables */
 static void clear_catalog(struct snap_catalog *cat)
 {
-    for (int i = 0; i < cat->nents; i++) {
-        free(cat->ents[i].name);
-        free(cat->ents[i].alias);
-        if (cat->ents[i].old)
-            put_old_table(cat->ents[i].old);
+    for (int i = 0; i < cat->cat.ntables; i++) {
+        if (cat->cat.tables[i].priv)
+            put_old_table(cat->cat.tables[i].priv);
     }
-    free(cat->ents);
-    cat->ents = NULL;
-    cat->nents = 0;
+    catalog_clear(&cat->cat);
+    cat->active = 0;
     destroy_sqlite_master(cat->master, cat->nmaster);
     cat->master = NULL;
     cat->nmaster = 0;
     timepart_views_free(cat->views);
     cat->views = NULL;
-    if (cat->view_hash)
-        free_view_hash(cat->view_hash);
-    cat->view_hash = NULL;
 }
 
 void snap_catalog_free(struct snap_catalog **pcat)
@@ -372,13 +367,57 @@ static int same_views(hash_t *a, hash_t *b)
     return 1;
 }
 
+struct snap_build {
+    struct sqlclntstate *clnt;
+    struct snap_catalog *cat;
+    int changed; /* a table is not the current table */
+    int nlive;   /* the tables that are */
+};
+
+/* The table t as of the start LSN: the current table if it is the same,
+ * else the old table */
+static int snap_table(void *arg, tran_type *tran, struct catalog_table *t, const char *csc2, int csc2_vers)
+{
+    struct snap_build *b = arg;
+    struct sqlclntstate *clnt = b->clnt;
+    const char *tpalias = t->alias ? NULL : timepart_views_sqlalias(b->cat->views, t->name);
+    const char *alias = t->alias ? t->alias : tpalias;
+
+    struct dbtable *live = get_live_dbtable_by_name(t->name);
+    int same = 0;
+    if (live && strcasecmp(live->tablename, t->name) == 0 && (same = same_table(tran, live, alias, csc2)) != 0) {
+        if (same < 0) {
+            logmsg(LOGMSG_ERROR, "%s: cannot read the files of table %s as of %u:%u\n", __func__, t->name,
+                   clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
+            return -1;
+        }
+        t->db = live;
+        b->nlive++;
+    } else {
+        b->changed = 1;
+        struct snap_table *old = get_old_table(tran, t, tpalias, csc2, csc2_vers);
+        if (old == NULL) {
+            logmsg(LOGMSG_ERROR, "%s: cannot open table %s as of %u:%u, a statement that uses it fails\n",
+                   __func__, t->name, clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
+            old = unavailable_table(tran, t, tpalias, csc2, csc2_vers);
+        }
+        if (old == NULL)
+            return -1;
+        t->priv = old;
+        t->db = old->db;
+    }
+    /* the sql name the snapshot looks the table up by */
+    if (tpalias && (t->alias = strdup(tpalias)) == NULL)
+        return -1;
+    return 0;
+}
+
 static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
 {
-    char **names = NULL;
-    int *dbnums = NULL;
+    struct snap_build b = {.clnt = clnt, .cat = cat};
     struct dbtable **dbs = NULL;
-    char *tp_then = NULL, *tp_now = NULL;
-    int ntables = 0, changed = 0, nlive = 0, rc = -1, bdberr;
+    char *tp_now = NULL;
+    int rc = -1;
 
     tran_type *tran = NULL;
     if (gbl_test_snap_catalog_fail) {
@@ -400,104 +439,51 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
     bdb_tran_set_llmeta_snap(tran, clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset,
                              clnt->last_checkpoint_lsn_file, clnt->last_checkpoint_lsn_offset);
 
-    if (bdb_llmeta_get_tables_alloc(tran, &names, &dbnums, &ntables, &bdberr) || bdberr != BDBERR_NOERROR) {
-        logmsg(LOGMSG_ERROR, "%s: cannot read the tables as of %u:%u, bdberr %d\n", __func__,
-               clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset, bdberr);
+    /* what llmeta names as of the start LSN, read as startup reads it
+     * (llmeta_load_tables()) */
+    if (catalog_read_meta(tran, &cat->cat)) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the views as of %u:%u\n", __func__, clnt->modsnap_start_lsn_file,
+               clnt->modsnap_start_lsn_offset);
         goto done;
     }
-
-    cat->ents = calloc(ntables, sizeof(*cat->ents));
-    dbs = calloc(ntables, sizeof(*dbs));
-    if (ntables && (cat->ents == NULL || dbs == NULL))
-        goto done;
-
-    /* the time partitions as of the start LSN, and whether they changed
-     * since: a partition can change without a table changing (the shard list
-     * of a rollout, the retention) */
-    if (views_read_all_views_tran(tran, &tp_then) < 0) {
-        logmsg(LOGMSG_ERROR, "%s: cannot read the time partitions as of %u:%u\n", __func__,
-               clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
-        goto done;
-    }
+    /* a partition can change without a table changing (the shard list of a
+     * rollout, the retention) */
+    const char *tp_then = cat->cat.timepart_str;
     if (tp_then ? tp_now == NULL || strcmp(tp_then, tp_now) != 0 : tp_now != NULL)
-        changed = 1;
-    cat->views = views_create_all_views_str(tp_then);
-    cat->view_hash = llmeta_read_views(tran);
-    if (cat->views == NULL || cat->view_hash == NULL)
+        b.changed = 1;
+    if ((cat->views = views_create_all_views_str(tp_then)) == NULL)
         goto done;
 
-    for (int i = 0; i < ntables; i++) {
-        struct snap_catalog_ent *ent = &cat->ents[cat->nents];
-        char *csc2 = NULL;
-        int csc2_vers;
-
-        if (catalog_read_table_schema(tran, names[i], &csc2, &csc2_vers))
-            goto done;
-
-        ent->name = strdup(names[i]);
-        cat->nents++;
-
-        if (bdb_get_table_sqlalias_tran(names[i], tran, &ent->alias) < 0) {
-            free(csc2);
-            goto done;
-        }
-        if (ent->alias == NULL) {
-            const char *alias = timepart_views_sqlalias(cat->views, names[i]);
-            if (alias)
-                ent->alias = strdup(alias);
-        }
-
-        struct dbtable *live = get_live_dbtable_by_name(names[i]);
-        int same = 0;
-        if (live && strcasecmp(live->tablename, names[i]) == 0 &&
-            (same = same_table(tran, live, ent->alias, csc2)) != 0) {
-            free(csc2);
-            if (same < 0) {
-                logmsg(LOGMSG_ERROR, "%s: cannot read the files of table %s as of %u:%u\n", __func__, names[i],
-                       clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
-                goto done;
-            }
-            dbs[i] = live;
-            nlive++;
-            continue;
-        }
-
-        changed = 1;
-        ent->old = get_old_table(tran, names[i], dbnums[i], ent->alias, csc2, csc2_vers);
-        if (ent->old == NULL) {
-            logmsg(LOGMSG_ERROR, "%s: cannot open table %s as of %u:%u, a statement that uses it fails\n", __func__,
-                   names[i], clnt->modsnap_start_lsn_file, clnt->modsnap_start_lsn_offset);
-            ent->old = unavailable_table(tran, names[i], dbnums[i], ent->alias, csc2, csc2_vers);
-        }
-        free(csc2);
-        if (ent->old == NULL)
-            goto done;
-        dbs[i] = ent->old->db;
+    if (catalog_read_tables(tran, &cat->cat, snap_table, &b)) {
+        logmsg(LOGMSG_ERROR, "%s: cannot read the tables as of %u:%u\n", __func__, clnt->modsnap_start_lsn_file,
+               clnt->modsnap_start_lsn_offset);
+        goto done;
     }
 
     /* tables created after the start LSN */
-    if (nlive != thedb->num_dbs)
-        changed = 1;
-    if (!same_views(cat->view_hash, thedb->view_hash))
-        changed = 1;
+    if (b.nlive != thedb->num_dbs)
+        b.changed = 1;
+    if (!same_views(cat->cat.view_hash, thedb->view_hash))
+        b.changed = 1;
 
-    if (changed) {
-        cat->master = create_master_entry_array(dbs, ntables, cat->view_hash, &cat->nmaster);
+    if (b.changed) {
+        int ntables = cat->cat.ntables;
+        if (ntables && (dbs = calloc(ntables, sizeof(*dbs))) == NULL)
+            goto done;
+        for (int i = 0; i < ntables; i++)
+            dbs[i] = cat->cat.tables[i].db;
+        cat->master = create_master_entry_array(dbs, ntables, cat->cat.view_hash, &cat->nmaster);
         if (cat->master == NULL)
             goto done;
+        cat->active = 1;
     } else {
         clear_catalog(cat);
     }
     rc = 0;
 
 done:
-    free(tp_then);
     free(tp_now);
     curtran_puttran(tran);
-    for (int i = 0; names && i < ntables; i++)
-        free(names[i]);
-    free(names);
-    free(dbnums);
     free(dbs);
     return rc;
 }
@@ -523,7 +509,7 @@ int snap_catalog_prepare(struct sqlclntstate *clnt, uint64_t *id, int tries)
     if (cat && cat->sc_gen == gen && cat->dbopen_gen == bdb_get_dbopen_gen()) {
         if (cat->failed)
             return -1;
-        *id = cat->nents ? cat->id : 0;
+        *id = cat->active ? cat->id : 0;
         return 0;
     }
 
@@ -561,7 +547,7 @@ int snap_catalog_prepare(struct sqlclntstate *clnt, uint64_t *id, int tries)
     clnt->dbtran.snap_catalog = newcat;
     if (newcat->failed)
         return -1;
-    if (newcat->nents)
+    if (newcat->active)
         *id = newcat->id;
     return 0;
 }
@@ -575,7 +561,7 @@ int snap_catalog_copy_rootpages(struct sqlclntstate *clnt, struct sql_thread *th
 timepart_views_t *snap_catalog_views(struct sqlclntstate *clnt)
 {
     struct snap_catalog *cat = clnt->dbtran.snap_catalog;
-    return cat && cat->nents ? cat->views : NULL;
+    return cat && cat->active ? cat->views : NULL;
 }
 
 int snap_catalog_find_table(const char *name, struct dbtable **db)
@@ -584,13 +570,13 @@ int snap_catalog_find_table(const char *name, struct dbtable **db)
     if (thd == NULL || thd->clnt == NULL)
         return 0;
     struct snap_catalog *cat = thd->clnt->dbtran.snap_catalog;
-    if (cat == NULL || cat->nents == 0)
+    if (cat == NULL || !cat->active)
         return 0;
 
-    for (int i = 0; i < cat->nents; i++) {
-        if (strcasecmp(cat->ents[i].name, name) == 0 ||
-            (cat->ents[i].alias && strcasecmp(cat->ents[i].alias, name) == 0)) {
-            *db = cat->ents[i].old ? cat->ents[i].old->db : get_live_dbtable_by_name(cat->ents[i].name);
+    for (int i = 0; i < cat->cat.ntables; i++) {
+        struct catalog_table *t = &cat->cat.tables[i];
+        if (strcasecmp(t->name, name) == 0 || (t->alias && strcasecmp(t->alias, name) == 0)) {
+            *db = t->priv ? ((struct snap_table *)t->priv)->db : get_live_dbtable_by_name(t->name);
             return 1;
         }
     }
@@ -606,9 +592,9 @@ int snap_catalog_find_view(const char *name, struct dbview **view)
     if (thd == NULL || thd->clnt == NULL)
         return 0;
     struct snap_catalog *cat = thd->clnt->dbtran.snap_catalog;
-    if (cat == NULL || cat->nents == 0)
+    if (cat == NULL || !cat->active)
         return 0;
-    *view = hash_find_readonly(cat->view_hash, &name);
+    *view = hash_find_readonly(cat->cat.view_hash, &name);
     return 1;
 }
 
