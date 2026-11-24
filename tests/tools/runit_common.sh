@@ -88,7 +88,9 @@ get_timestamp()
     if [[ $# -gt 0 ]]; then
         now=$(( $now + ($@) ))
     fi
-    date --date=@$now -u '+%Y-%m-%dT%H%M%S %Z'
+    # GNU date takes --date=@epoch, BSD date (macOS) takes -r epoch
+    date --date=@$now -u '+%Y-%m-%dT%H%M%S %Z' 2>/dev/null ||
+        date -r $now -u '+%Y-%m-%dT%H%M%S %Z'
 }
 
 

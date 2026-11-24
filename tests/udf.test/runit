@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -x
+# nextval.req creates the functions nextval_1.req uses: C collation sorts
+# it first, a UTF-8 locale (macOS) does not
+export LC_COLLATE=C
 for t in *.req; do
     cdb2sql --tabs --script --cdb2cfg ${CDB2_CONFIG} ${1} default - 2> ${t}.output 1>&2 < ${t}
     set -e
