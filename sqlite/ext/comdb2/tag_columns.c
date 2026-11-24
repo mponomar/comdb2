@@ -64,7 +64,7 @@ int get_tag_columns_details(struct systable_tag_col *data, int ncols)
             ++tableid) {
         table = cat->dbs[tableid];
 
-        rc = get_table_tags(table->tablename, &data[sum], 1, ncols - sum);
+        rc = get_table_tags(table, &data[sum], 1, ncols - sum);
         if (rc < 0)
             return -1;
         sum += rc;

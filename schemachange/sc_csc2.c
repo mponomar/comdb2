@@ -271,7 +271,7 @@ int get_generic_csc2_fname(const struct dbtable *db, char *fname, size_t fname_l
 /* write out all the schemas from meta for all open tables to disk */
 int dump_all_csc2_to_disk()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii;
     for (ii = 0; ii < cat->num_dbs; ii++) {
         if (cat->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {

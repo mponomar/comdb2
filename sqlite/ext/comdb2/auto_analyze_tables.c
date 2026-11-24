@@ -43,7 +43,7 @@ typedef struct systable_auto_analyze_tables {
 
 int auto_analyze_tables_systable_collect(void **data, int *nrecords)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     *nrecords = 0;
     *data = NULL;
 

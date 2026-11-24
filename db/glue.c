@@ -4216,7 +4216,7 @@ static int init_queue_odh_llmeta(struct dbtable *d, int *compr, int *persist,
 
 void get_disable_skipscan_all() 
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
 #ifdef DEBUGSKIPSCAN
     logmsg(LOGMSG_WARN, "get_disable_skipscan_all() called\n");
 #endif
@@ -4477,7 +4477,7 @@ int backend_open(struct dbenv *dbenv)
 
 void fix_blobstripe_genids(tran_type *tran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int ii = 0; ii < cat->num_dbs; ii++)
         catalog_load_table_blobstripe(tran, cat->dbs[ii]);
 }
@@ -5866,7 +5866,7 @@ uint64_t calc_table_size(struct dbtable *db, int skip_blobs)
 
 void compr_print_stats()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii;
     int odh, compr, blob_compr;
 
@@ -5889,7 +5889,7 @@ void compr_print_stats()
 
 void print_tableparams()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii;
     for (ii = 0; ii < cat->num_dbs; ii++) {
         struct dbtable *db = cat->dbs[ii];

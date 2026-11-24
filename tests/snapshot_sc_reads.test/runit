@@ -44,8 +44,8 @@ run_lines() {
 }
 
 # check <case> <output of the transaction> <expected>: the expected rows of
-# the statement after "select 'last'", "ERR <text>" for an error of the
-# rest of the transaction, "ANYERR <text>" for an error of any statement,
+# the statement after "select 'last'" (T: the table of the case),
+# "ERR <text>" for an error of the rest of the transaction, "ANYERR <text>" for an error of any statement,
 # "HAS <text>" for <text> in the output after "select 'last'", without
 # errors, ignoring case (T: the table of the case), or "OK" for no error in the
 # transaction.  The
@@ -66,7 +66,7 @@ check() {
     elif [[ "$exp" == "ERR "* ]]; then
         sed -n '/^(last=.last.)$/,$p' <<< "$out" | grep -q "failed with.*${exp#ERR }" && return
     else
-        [[ "$status" == *"] rc 0" && "$rows" == "$exp" ]] && return
+        [[ "$status" == *"] rc 0" && "$rows" == "${exp//T/$T}" ]] && return
     fi
     echo "FAIL: $name: expected:"
     echo "$exp"
@@ -212,6 +212,22 @@ SNAP_PRE="set explain on"
 live explain_old_table "" "alter table T add k int" "$SEL" 'HAS Open read cursor [0] on table "T"'
 live explain_old_index "create index T_j on T(j)" "drop index T_j on T" "$SELJ" 'HAS on index "T_J" of table "T"'
 unset SNAP_PRE
+# the schema system tables show the tables as of the snapshot start; the
+# metrics tables show the current ones
+SYSCOLS="select columnname from comdb2_columns where tablename = 'T' order by columnname"
+SYSTAGCOLS="select name from comdb2_tag_columns where tablename = 'T' and tagname = '.ONDISK' order by name"
+SYSTABLES="select tablename from comdb2_tables where tablename in ('T', 'T_r', 'T_new') order by tablename"
+COLS_IJ=$'(columnname=\'i\')\n(columnname=\'j\')'
+live sys_columns_add_column "" "alter table T add k int" "$SYSCOLS" "$COLS_IJ"
+live sys_tag_columns_add_column "" "alter table T add k int" "$SYSTAGCOLS" $'(name=\'i\')\n(name=\'j\')'
+live sys_tables_drop "" "drop table T" "$SYSTABLES" "(tablename='T')"
+live sys_tables_rename "" "alter table T rename to T_r" "$SYSTABLES" "(tablename='T')"
+live sys_tables_new "" "create table T_new(i int)" "$SYSTABLES" "(tablename='T')"
+live sys_keys_drop_index "create index T_j on T(j)" "drop index T_j on T" \
+    "select count(*) as n from comdb2_keys where tablename = 'T'" "(n=1)"
+live sys_views_drop "$VIEW" "drop view T_v" "select name from comdb2_views where name = 'T_v'" "(name='T_v')"
+live sys_tablesizes_live "" "create table T_new(i int)" \
+    "select count(*) as n from comdb2_tablesizes where tablename = 'T_new'" "(n=1)"
 live rename_read_new "" "alter table T rename to T_r" "select * from T_r order by i" "ERR no such table"
 live rename_swap "" $'alter table T rename to T_r\ncreate table T(i int, j int)\ninsert into T values(50,50)' \
     "$SEL" "$ROWS"

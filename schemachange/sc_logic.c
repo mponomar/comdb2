@@ -1273,7 +1273,7 @@ static int scabort_should_stop(void)
  * coordinators.  Returns -1 if any cancel failed */
 static int cancel_resume_all_tables(hash_t *tables)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0;
     for (int i = 0; i < cat->num_dbs; ++i) {
         if (scabort_should_stop())
@@ -1593,7 +1593,7 @@ static void *scabort_cancel_thd(void *p)
  * that cancelling a create table needs */
 static int resume_sc_aborted(char *abort_filename)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int i = 0; i < cat->num_dbs; ++i)
         cat->dbs[i]->sc_downgrading = 0;
 
@@ -1615,7 +1615,7 @@ static int resume_sc_aborted(char *abort_filename)
 
 int resume_schema_change(void)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int i;
     int rc;
     int scabort = 0;

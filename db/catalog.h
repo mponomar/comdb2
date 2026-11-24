@@ -89,8 +89,13 @@ struct catalog {
     struct timepart_views *timepart_views; /* the time partitions */
 };
 
-/* The catalog of the running code: the system catalog, for now */
+/* The catalog of the running code: its snapshot's, if the thread runs a
+ * statement of a snapshot that has a catalog of its own (snap_catalog.c),
+ * else the system catalog.  Code that must see the current objects, also in
+ * a snapshot, uses get_system_catalog(): schema change, startup, the block
+ * processor, anything indexed by dbs_idx, and the live state (metrics). */
 struct catalog *get_catalog(void);
+struct catalog *get_system_catalog(void);
 
 /* 1 if the lua sql functions a and b have the same names and flags */
 int catalog_same_lua_funcs(void *a, void *b);

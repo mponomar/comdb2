@@ -120,7 +120,7 @@ int bpfunc_check(const uint8_t *data, int32_t data_len, int type)
 
 int exec_create_timepart(void *tran, bpfunc_t *func, struct errstat *err)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *json_cmd = NULL;
     int len = 0;
     int rc;
@@ -164,7 +164,7 @@ static int prepare_create_timepart(bpfunc_t *tp)
 
 int exec_drop_timepart(void *tran, bpfunc_t *func, struct errstat *err)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *json_cmd = NULL;
     int len = 0;
     int rc;

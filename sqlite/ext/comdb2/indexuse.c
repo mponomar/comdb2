@@ -55,7 +55,7 @@ static void free_index_usage(void *recsp, int nrecs) {
 }
 
 static int get_index_usage(void **recsp, int *nrecs) {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbtable *db;
     struct index_usage *ixs = NULL;
     int allocated = 0;

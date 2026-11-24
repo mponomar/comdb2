@@ -869,7 +869,7 @@ inline int getdatsize(const dbtable *tbl)
 /*lookup dbs..*/
 dbtable *getdbbynum(int num)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii;
     dbtable *p_db = NULL;
     Pthread_rwlock_rdlock(&thedb->cat.lk);
@@ -885,7 +885,7 @@ dbtable *getdbbynum(int num)
 
 static inline dbtable *_db_hash_find(const char *p_name)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     dbtable *tbl;
     tbl = hash_find_readonly(cat->db_hash, &p_name);
     if (!tbl)
@@ -895,7 +895,7 @@ static inline dbtable *_db_hash_find(const char *p_name)
 
 static inline void _db_hash_add(dbtable *tbl)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     hash_add(cat->db_hash, tbl);
     if (tbl->sqlaliasname)
         hash_add(cat->sqlalias_hash, tbl);
@@ -903,7 +903,7 @@ static inline void _db_hash_add(dbtable *tbl)
 
 static inline void _db_hash_del(dbtable *tbl)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     hash_del(cat->db_hash, tbl);
 
     if (tbl->sqlaliasname)
@@ -921,9 +921,15 @@ int get_dbtable_idx_by_name(const char *tablename)
     return table ? table->dbs_idx : -1;
 }
 
-struct catalog *get_catalog(void)
+struct catalog *get_system_catalog(void)
 {
     return &thedb->cat;
+}
+
+struct catalog *get_catalog(void)
+{
+    struct catalog *cat = snap_catalog_current();
+    return cat ? cat : &thedb->cat;
 }
 
 dbtable *get_dbtable_by_name(const char *p_name)
@@ -952,7 +958,7 @@ dbtable *get_live_dbtable_by_name(const char *p_name)
 
 dbtable *getqueuebyname(const char *name)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     return hash_find_readonly(cat->qdb_hash, &name);
 }
 
@@ -1612,7 +1618,7 @@ void free_view_hash(hash_t *view_hash)
  */
 static void finish_clean()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = backend_close(thedb);
     if (rc != 0) {
         logmsg(LOGMSG_ERROR, "error backend_close() rc %d\n", rc);
@@ -1743,7 +1749,7 @@ static void begin_clean_exit(void)
  */
 void clean_exit(void)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     report_fastseed_users(LOGMSG_ERROR);
 
     if(gbl_perform_full_clean_exit) {
@@ -2068,7 +2074,7 @@ int add_reverse_constraint(struct dbtable *db, constraint_t *cnstrt)
  * matches by pointer so a live table with the same name keeps its entries */
 void unlink_reverse_constraints(struct dbtable *db)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     if (!thedb || !db->constraints)
         return;
     constraint_t *beg = db->constraints, *end = db->constraints + db->n_constraints;
@@ -2144,19 +2150,19 @@ char **afuncs = NULL;
     do {                                                                       \
         int bdberr = 0;                                                        \
         int rc = bdb_llmeta_get_lua_##pfx##funcs(                              \
-            &get_catalog()->lua_##pfx##funcs, &bdberr);                                \
+            &get_system_catalog()->lua_##pfx##funcs, &bdberr);                                \
         if (rc) {                                                              \
             logmsg(LOGMSG_ERROR, "bdb_llmeta_get_lua_" #pfx "funcs bdberr:%d\n",\
                     bdberr);                                                   \
         }                                                                      \
         logmsg(LOGMSG_INFO, "loaded num_lua_" #pfx "funcs:%d\n",               \
-               listc_size(&get_catalog()->lua_##pfx##funcs));                          \
+               listc_size(&get_system_catalog()->lua_##pfx##funcs));                          \
         return rc;                                                             \
     } while (0)
 
 #define get_funcs(funcs, pfx)                                                  \
     do {                                                                       \
-        *funcs = *(listc_t*)&get_catalog()->lua_##pfx##funcs;                          \
+        *funcs = *(listc_t*)&get_system_catalog()->lua_##pfx##funcs;                          \
     } while (0)
 
 #define find_lua_func(name, pfx)                                               \
@@ -2164,7 +2170,7 @@ char **afuncs = NULL;
         rdlock_schema_lk();                                                    \
         struct lua_func_t * func;                                              \
         int found = 0;                                                         \
-        LISTC_FOR_EACH(&get_catalog()->lua_##pfx##funcs, func, lnk)                    \
+        LISTC_FOR_EACH(&get_system_catalog()->lua_##pfx##funcs, func, lnk)                    \
             if (strcmp(func->name, name) == 0)                                 \
                 found = 1;                                                     \
         unlock_schema_lk();                                                    \
@@ -2192,7 +2198,7 @@ void get_afuncs(listc_t * funcs)
 
 int lua_sfunc_used(const char *func, char**tbl)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     rdlock_schema_lk();
     struct dbtable *db = 0;
     int used = 0;
@@ -2497,7 +2503,7 @@ done:
 /* timepart_str: what llmeta_load_tables() returned */
 int llmeta_load_timepart(struct dbenv *dbenv, const char *timepart_str)
 {
-    struct catalog *syscat = get_catalog();
+    struct catalog *syscat = get_system_catalog();
     /* We need to do this before resuming schema change, if any */
     logmsg(LOGMSG_INFO, "Reloading time partitions\n");
     dbenv->cat.timepart_views = timepart_views_init(dbenv, timepart_str);
@@ -3020,7 +3026,7 @@ static int db_finalize_and_sanity_checks(struct dbenv *dbenv)
 
 static int dump_queuedbs(char *dir)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int i = 0;
          i < cat->num_qdbs && cat->qdbs[i]->dbtype == DBTYPE_QUEUEDB; ++i) {
         char *config;
@@ -3085,7 +3091,7 @@ static int dump_timepartitions(const char *dir, const char *dbname,
 
 int repopulate_lrl(const char *p_lrl_fname_out)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     /* can't put this on stack, it will overflow appsock thread */
     struct {
         char lrl_fname_out_dir[256];
@@ -3988,7 +3994,7 @@ static int init(int argc, char **argv)
     thedb = newdbenv(dbname, lrlname);
     if (thedb == 0)
         return -1;
-    cat = get_catalog();
+    cat = get_system_catalog();
 
     if (gbl_import_mode) {
         gbl_exit = 1;
@@ -5692,7 +5698,7 @@ static void getmyid(void)
 
 void create_marker_file() 
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *marker_file;
     int tmpfd;
     for (int ii = 0; ii < cat->num_dbs; ii++) {
@@ -6058,7 +6064,7 @@ int main(int argc, char **argv)
     thrman_wait_type_exit(THRTYPE_CLEANEXIT);
     finish_clean();
 
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int ii = 0; ii < cat->num_dbs; ii++) {
         struct dbtable *db = cat->dbs[ii];
         free(db->handle);
@@ -6072,7 +6078,7 @@ int main(int argc, char **argv)
 
 int add_dbtable_to_thedb_dbs(dbtable *table)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     Pthread_rwlock_wrlock(&thedb->cat.lk);
 
     if (_db_hash_find(table->tablename) != 0) {
@@ -6093,7 +6099,7 @@ int add_dbtable_to_thedb_dbs(dbtable *table)
 
 void rem_dbtable_from_thedb_dbs(dbtable *table)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     Pthread_rwlock_wrlock(&thedb->cat.lk);
     /* Remove the table from hash. */
     _db_hash_del(table);
@@ -6110,7 +6116,7 @@ void rem_dbtable_from_thedb_dbs(dbtable *table)
 
 static void add_sqlalias_db(dbtable *tbl, char *newname)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *name;
 
     Pthread_rwlock_wrlock(&thedb->cat.lk);
@@ -6124,7 +6130,7 @@ static void add_sqlalias_db(dbtable *tbl, char *newname)
 
 static void delete_sqlalias_db(dbtable *tbl)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *name;
 
     Pthread_rwlock_wrlock(&thedb->cat.lk);
@@ -6182,7 +6188,7 @@ int rename_db(dbtable *db, const char *newname)
  */
 void re_add_dbtable_to_thedb_dbs(dbtable *table)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int move = 0;
     int idx = table->dbs_idx;
     Pthread_rwlock_wrlock(&thedb->cat.lk);
@@ -6215,7 +6221,7 @@ void re_add_dbtable_to_thedb_dbs(dbtable *table)
 
 struct dbview *get_view_by_name(const char *view_name)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbview *view;
 
     /* a snapshot that crossed a schema change sees the views as they were */
@@ -6230,7 +6236,7 @@ struct dbview *get_view_by_name(const char *view_name)
 
 int count_views()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int count = 0;
     Pthread_rwlock_wrlock(&thedb->cat.lk);
     count = hash_get_num_entries(cat->view_hash);
@@ -6240,7 +6246,7 @@ int count_views()
 
 int add_view(struct dbview *view)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     Pthread_rwlock_wrlock(&thedb->cat.lk);
 
     if (hash_find_readonly(cat->view_hash, &view->view_name) != 0) {
@@ -6257,7 +6263,7 @@ int add_view(struct dbview *view)
 
 void delete_view(char *view_name)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbview *view;
     Pthread_rwlock_wrlock(&thedb->cat.lk);
 
@@ -6296,7 +6302,7 @@ int gbl_reproduce_sequence_corruption = 0;
 /* store our schemas in meta */
 static int put_all_csc2()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii;
     for (ii = 0; ii < cat->num_dbs; ii++) {
         if (cat->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
@@ -6328,7 +6334,7 @@ static int put_all_csc2()
 
 int check_current_schemas(void)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     if (gbl_create_mode) {
         /* store our schemas in meta */
         if (put_all_csc2()) {
@@ -6469,7 +6475,7 @@ int32_t comdb2_reload_schemas_gen(void)
 /* This is for online logfile truncation across a schema-change */
 int comdb2_reload_schemas(void *dbenv, void *inlsn)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     extern int gbl_watcher_thread_ran;
     uint64_t format;
     int bdberr = 0;

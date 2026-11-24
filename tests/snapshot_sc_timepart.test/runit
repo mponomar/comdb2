@@ -72,7 +72,8 @@ run_lines() {
 }
 
 # check <case> <output of the transaction> <expected>: the expected rows of
-# the statement after "select 'last'", "ERR <text>" for an error of the
+# the statement after "select 'last'" (T: the partition of the case),
+# "ERR <text>" for an error of the
 # rest of the transaction, or "OK" for no error in the transaction
 check() {
     local name=$1 out=$2 exp=$3
@@ -84,7 +85,7 @@ check() {
     elif [[ "$exp" == "ERR "* ]]; then
         sed -n '/^(last=.last.)$/,$p' <<< "$out" | grep -q "failed with.*${exp#ERR }" && return
     else
-        [[ "$status" == *"] rc 0" && "$rows" == "$exp" ]] && return
+        [[ "$status" == *"] rc 0" && "$rows" == "${exp//T/$T}" ]] && return
     fi
     echo "FAIL: $name: expected:"
     echo "$exp"
@@ -188,6 +189,12 @@ live new_partition new_partition $'create table T_new(a int) '"$PART"$'\ninsert 
 # rollout
 live write_after_insert new_partition "insert into T values(6)" "insert into T values(5)" "OK"
 live write_after_rollout new_partition "INCR 3" "insert into T values(5)" "ERR was schema changed"
+# the system tables and partition_info() show the partitions as of the
+# snapshot start
+SYSTP="select name from comdb2_timepartitions where name in ('T', 'T_new') order by name"
+live sys_timepartitions_drop new_partition "drop table T" "$SYSTP" "(name='T')"
+live sys_timepartitions_new new_partition "create table T_new(a int) $PART" "$SYSTP" "(name='T')"
+live partition_info_drop new_partition "drop table T" "select partition_info('T', 'tables') is not null as x" "(x=1)"
 
 asof rollout new_partition "INCR 3" "$SEL" "$ROWS"
 asof rollout_recache new_partition $'INCR 3\n'"$RC" "$SEL" "$ROWS"

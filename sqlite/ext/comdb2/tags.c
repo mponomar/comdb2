@@ -53,7 +53,7 @@ int get_tags_count(int columns)
     for (tableid = 0, ntags = 0;
             comdb2_next_allowed_table(&tableid) == SQLITE_OK && tableid < cat->num_dbs;
             ++tableid) {
-        ntags += get_table_tags_count(cat->dbs[tableid]->tablename, columns);
+        ntags += get_table_tags_count(cat->dbs[tableid], columns);
     }
 
     return ntags;
@@ -72,7 +72,7 @@ int get_tags_details(struct systable_tag *data, int ntags)
             ++tableid) {
         table = cat->dbs[tableid];
 
-        rc = get_table_tags(table->tablename, &data[sum], 0, ntags - sum);
+        rc = get_table_tags(table, &data[sum], 0, ntags - sum);
         if (rc < 0)
             return -1;
         sum += rc;

@@ -467,9 +467,9 @@ int load_csc2_versions(struct dbtable *table, tran_type *tran);
 struct schema * alloc_schema(char *tag, int nmembers, int flags);
 
 /* return how many tags a table has */
-int get_table_tags_count(const char *tblname, int columns);
+int get_table_tags_count(const struct dbtable *db, int columns);
 
 /* fill in the tags info for a specific table, up to maxn entries */
-int get_table_tags(const char *tblname, void *p, int columns, int maxn);
+int get_table_tags(const struct dbtable *db, void *p, int columns, int maxn);
 
 #endif

@@ -79,7 +79,7 @@ int consumer_change(const char *queuename, int consumern, const char *method)
 
 int do_alter_queues_int(struct schema_change_type *sc)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbtable *db;
     int rc;
     db = getqueuebyname(sc->tablename);
@@ -106,7 +106,7 @@ int do_alter_queues_int(struct schema_change_type *sc)
 
 void static add_to_qdbs(struct dbtable *db)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     cat->qdbs =
         realloc(cat->qdbs, (cat->num_qdbs + 1) * sizeof(struct dbtable *));
     cat->qdbs[cat->num_qdbs++] = db;
@@ -117,7 +117,7 @@ void static add_to_qdbs(struct dbtable *db)
 
 int static remove_from_qdbs(struct dbtable *db)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int i = 0; i < cat->num_qdbs; i++) {
         if (db == cat->qdbs[i]) {
 
@@ -382,7 +382,7 @@ extern int get_physical_transaction(bdb_state_type *bdb_state,
 
 static int perform_trigger_update_int(struct schema_change_type *sc, tran_type *in_ltran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     char *config = sc->newcsc2_for_default_cons_q ? sc->newcsc2_for_default_cons_q : sc->newcsc2;
     char * tablename = sc->newcsc2_for_default_cons_q ? sc->tablename_for_default_cons_q : sc->tablename;
 

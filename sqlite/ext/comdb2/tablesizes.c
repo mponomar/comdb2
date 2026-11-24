@@ -134,7 +134,7 @@ static int systblTblSizeAddShard(systbl_tblsize_cursor *pCur,
 ** totals, which are reported after all the regular tables.
 */
 static int systblTblSizeAdvance(systbl_tblsize_cursor *pCur){
-  struct catalog *cat = get_catalog();
+  struct catalog *cat = get_system_catalog();
   struct sql_thread *thd = pthread_getspecific(query_info_key);
   struct dbtable *pDb;
   int bdberr;
@@ -242,7 +242,7 @@ static int systblTblSizeColumn(
   sqlite3_context *ctx,
   int i
 ){
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
   systbl_tblsize_cursor *pCur = (systbl_tblsize_cursor*)cur;
 
   if( pCur->iRowid >= cat->num_dbs ){
@@ -293,7 +293,7 @@ static int systblTblSizeRowid(sqlite3_vtab_cursor *cur, sqlite_int64 *pRowid){
 ** Return TRUE if the cursor has been moved off of the last row of output.
 */
 static int systblTblSizeEof(sqlite3_vtab_cursor *cur){
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
   systbl_tblsize_cursor *pCur = (systbl_tblsize_cursor*)cur;
 
   return pCur->iRowid >= cat->num_dbs + pCur->nTpts;

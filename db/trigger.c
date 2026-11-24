@@ -293,7 +293,7 @@ void trigger_reg_to_cpu(trigger_reg_t *t)
 
 int trigger_stat()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     GET_BDB_STATE(bdb_state);
     if (!bdb_amimaster(bdb_state)) {
         logmsg(LOGMSG_USER, "%s: cannot run on replicant\n", __func__);

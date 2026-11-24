@@ -24,6 +24,7 @@ struct dbview;
 struct sqlclntstate;
 struct sql_thread;
 struct snap_catalog;
+struct catalog;
 struct timepart_views;
 struct tran_tag;
 
@@ -58,6 +59,10 @@ struct timepart_views *snap_catalog_views(struct sqlclntstate *clnt);
 /* Return 1 and set *db (NULL: no such table) if the snapshot of the current
  * sql thread sees its own tables; return 0 if it sees the current tables. */
 int snap_catalog_find_table(const char *name, struct dbtable **db);
+
+/* The catalog of the thread's snapshot, if it has one of its own; NULL: the
+ * snapshot sees the system catalog, or none */
+struct catalog *snap_catalog_current(void);
 
 /* Return 1 and set *view (NULL: no such view) if the snapshot of the current
  * sql thread sees its own views; return 0 if it sees the current views. */

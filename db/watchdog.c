@@ -112,7 +112,7 @@ static void watchdogsql(void)
 
 static void *watchdog_thread(void *arg)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     comdb2_name_thread(__func__);
     void *ptr;
     pthread_t dummy_tid;

@@ -1055,10 +1055,18 @@ static int _count_tag_cols(const struct schema *s, void *count)
     return 0;
 }
 
-int get_table_tags_count(const char *tblname, int columns)
+/* The tags of db are under its tag_tablename, if it has one (a table as a
+ * snapshot saw it, see snap_catalog.c) */
+static const char *tags_name(const struct dbtable *db)
+{
+    return db->tag_tablename ? db->tag_tablename : db->tablename;
+}
+
+int get_table_tags_count(const struct dbtable *db, int columns)
 {
     struct dbtag *tag;
     int count = 0;
+    const char *tblname = tags_name(db);
 
     lock_taglock_read();
     tag = hash_find_readonly(gbl_tag_hash, &tblname);
@@ -1109,14 +1117,15 @@ static int _save_tags(const struct schema *s, void *pt)
     return 0;
 }
 
-int get_table_tags(const char *tblname, void *p, int columns, int maxn)
+int get_table_tags(const struct dbtable *db, void *p, int columns, int maxn)
 {
     struct tagc t = {0};
     struct dbtag *tag;
+    const char *tblname = tags_name(db);
 
     t.maxnum = maxn;
     t.p = p;
-    t.tblname = tblname;
+    t.tblname = db->tablename;
     t.columns = columns;
 
     lock_taglock_read();
@@ -4588,7 +4597,7 @@ void printrecord(char *buf, struct schema *sc, int len)
 
 int have_all_schemas(void)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int tbl, ix;
     char namebuf[MAXTAGLEN + 1];
     int bad = 0;
@@ -6870,7 +6879,7 @@ struct schema *get_schema(const struct dbtable *db, int ix)
 }
 
 int collect_systable_dbinfo(void **data, int *npoints) {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbinfo_systable_entry *ent;
     *npoints = 0;
     for (int i = 0; i < cat->num_dbs; i++) {

@@ -344,6 +344,10 @@ static void clear_catalog(struct snap_catalog *cat)
         if (cat->cat.tables[i].priv)
             put_old_table(cat->cat.tables[i].priv);
     }
+    free(cat->cat.dbs);
+    cat->cat.dbs = NULL;
+    cat->cat.num_dbs = 0;
+    cat->cat.timepart_views = NULL; /* cat->views */
     catalog_clear(&cat->cat);
     cat->active = 0;
     destroy_sqlite_master(cat->master, cat->nmaster);
@@ -427,7 +431,7 @@ static int snap_table(void *arg, tran_type *tran, struct catalog_table *t, const
 static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
 {
     struct snap_build b = {.clnt = clnt, .cat = cat};
-    struct dbtable **dbs = NULL;
+    struct catalog *syscat = get_system_catalog();
     char *tp_now = NULL;
     int rc = -1;
 
@@ -473,22 +477,27 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
     }
 
     /* tables created after the start LSN */
-    if (b.nlive != get_catalog()->num_dbs)
+    if (b.nlive != syscat->num_dbs)
         b.changed = 1;
-    if (!same_views(cat->cat.view_hash, get_catalog()->view_hash))
+    if (!same_views(cat->cat.view_hash, syscat->view_hash))
         b.changed = 1;
     /* sqlite registers the lua sql functions of the catalog (get_sfuncs()) */
-    if (!catalog_same_lua_funcs(&cat->cat.lua_sfuncs, &get_catalog()->lua_sfuncs) ||
-        !catalog_same_lua_funcs(&cat->cat.lua_afuncs, &get_catalog()->lua_afuncs))
+    if (!catalog_same_lua_funcs(&cat->cat.lua_sfuncs, &syscat->lua_sfuncs) ||
+        !catalog_same_lua_funcs(&cat->cat.lua_afuncs, &syscat->lua_afuncs))
         b.changed = 1;
 
     if (b.changed) {
+        /* the tables and time partitions get_system_catalog() gives the snapshot's
+         * statements.  A table's dbs_idx is its index in the system catalog,
+         * not here. */
         int ntables = cat->cat.ntables;
-        if (ntables && (dbs = calloc(ntables, sizeof(*dbs))) == NULL)
+        if (ntables && (cat->cat.dbs = calloc(ntables, sizeof(*cat->cat.dbs))) == NULL)
             goto done;
         for (int i = 0; i < ntables; i++)
-            dbs[i] = cat->cat.tables[i].db;
-        cat->master = create_master_entry_array(dbs, ntables, cat->cat.view_hash, &cat->nmaster);
+            cat->cat.dbs[i] = cat->cat.tables[i].db;
+        cat->cat.num_dbs = ntables;
+        cat->cat.timepart_views = cat->views;
+        cat->master = create_master_entry_array(cat->cat.dbs, ntables, cat->cat.view_hash, &cat->nmaster);
         if (cat->master == NULL)
             goto done;
         cat->active = 1;
@@ -500,7 +509,6 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
 done:
     free(tp_now);
     curtran_puttran(tran);
-    free(dbs);
     return rc;
 }
 
@@ -600,6 +608,15 @@ int snap_catalog_find_table(const char *name, struct dbtable **db)
         return 0;
     *db = NULL;
     return 1;
+}
+
+struct catalog *snap_catalog_current(void)
+{
+    struct sql_thread *thd = pthread_getspecific(query_info_key);
+    if (thd == NULL || thd->clnt == NULL)
+        return NULL;
+    struct snap_catalog *cat = thd->clnt->dbtran.snap_catalog;
+    return cat && cat->active ? &cat->cat : NULL;
 }
 
 int snap_catalog_find_view(const char *name, struct dbview **view)

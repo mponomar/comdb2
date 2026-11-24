@@ -23,7 +23,7 @@
 
 int close_all_dbs_tran(tran_type *tran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii, rc, bdberr;
     struct dbtable *db;
     logmsg(LOGMSG_DEBUG, "Closing all tables...\n");
@@ -47,7 +47,7 @@ int close_all_dbs(void)
 
 int open_all_dbs_tran(void *tran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii, rc, bdberr;
     struct dbtable *db;
     logmsg(LOGMSG_DEBUG, "Opening all tables\n");

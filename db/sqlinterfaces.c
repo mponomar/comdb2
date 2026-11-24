@@ -4647,7 +4647,7 @@ static int execute_sql_query(struct sqlthdstate *thd, struct sqlclntstate *clnt)
 static int prepare_engine(struct sqlthdstate *thd, struct sqlclntstate *clnt,
                           int flags)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int recreate = flags & PREPARE_RECREATE;
 
     struct errstat xerr;

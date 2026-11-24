@@ -150,7 +150,7 @@ master_entry_t *create_master_entry_array(struct dbtable **dbs, int num_dbs,
  */
 void create_sqlite_master()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     assert_wrlock_schema_lk();
     master_entry_t *new_arr = NULL;
     int local_nentries = 0;

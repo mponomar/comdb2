@@ -653,7 +653,7 @@ static void *getschemalk(void *arg)
 /* Run the admin ("send") command in line, lline bytes long, tokenizing from offset st. */
 int process_command(struct dbenv *dbenv, char *line, int lline, int st)
 {
-    struct catalog *syscat = get_catalog();
+    struct catalog *syscat = get_system_catalog();
     char *tok;
     int ltok, stsav = st, llinesav = lline;
     int rc = 0;

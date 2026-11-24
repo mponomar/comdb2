@@ -1094,7 +1094,7 @@ static int finalize_merge_table(struct ireq *iq, struct schema_change_type *s,
 int finalize_alter_table(struct ireq *iq, struct schema_change_type *s,
                          tran_type *transac)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0, bdberr;
     struct dbtable *db = s->db;
     struct dbtable *newdb = s->newdb;

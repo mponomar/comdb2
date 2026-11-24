@@ -41,7 +41,7 @@ void apply_new_stripe_settings(int newdtastripe, int newblobstripe)
 int open_all_dbs_tran(void *tran);
 int do_alter_stripes_int(struct schema_change_type *s)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii, rc, bdberr;
     int newdtastripe = s->newdtastripe;
     int newblobstripe = s->blobstripe;

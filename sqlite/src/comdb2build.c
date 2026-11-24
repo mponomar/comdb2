@@ -6980,7 +6980,7 @@ cleanup:
 */
 void comdb2DropIndex(Parse *pParse, Token *pName1, Token *pName2, int ifExists)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     if (comdb2IsPrepareOnly(pParse))
         return;
 

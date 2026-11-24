@@ -296,7 +296,7 @@ int do_add_table(struct ireq *iq, struct schema_change_type *s,
 int finalize_add_table(struct ireq *iq, struct schema_change_type *s,
                        tran_type *tran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc, bdberr;
     struct dbtable *db = s->db;
 

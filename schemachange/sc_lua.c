@@ -775,7 +775,7 @@ int finalize_default_cons(struct schema_change_type *sc)
     snap_catalog_schema_changed();                                             \
     ++gbl_lua_version;                                                         \
     do {                                                                       \
-       lua_func_list_free(&get_catalog()->lua_##pfx##funcs);                           \
+       lua_func_list_free(&get_system_catalog()->lua_##pfx##funcs);                           \
        return llmeta_load_lua_##pfx##funcs();                                  \
     } while (0)
 

@@ -1059,7 +1059,7 @@ static int add_table_for_recovery(struct ireq *iq, struct schema_change_type *s)
 /* Make sure that logical recovery has tables to work with */
 int add_schema_change_tables()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc;
     int scabort = 0;
 

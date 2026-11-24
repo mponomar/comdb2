@@ -1995,7 +1995,7 @@ static void create_sqlite_stat_sqlmaster_record(struct dbtable *tbl)
 
 int create_datacopy_arrays()
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0;
     for (int table = 0; table < cat->num_dbs && rc == 0; table++) {
         rc = create_datacopy_array(cat->dbs[table]);
@@ -2265,7 +2265,7 @@ int create_sqlmaster_record(struct dbtable *tbl, void *tran)
 /* create and write SQL statements. uses ondisk schema */
 int create_sqlmaster_records(void *tran)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int table;
     int rc = 0;
     sql_mem_init(NULL);
@@ -2448,7 +2448,7 @@ static int do_syntax_check(struct dbtable *tbl)
  */
 int sql_syntax_check(struct ireq *iq, struct dbtable *db)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0;
     int resolve_rc = 0;
     sqlite3 *hndl = NULL;
@@ -2541,7 +2541,7 @@ done:
 */
 int resolve_sfuncs_for_db(struct dbenv* thedb)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0;
     sqlite3 * hndl;
     struct sqlclntstate clnt;

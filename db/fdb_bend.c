@@ -436,7 +436,7 @@ static int fdb_fetch_blob_into_sqlite_mem(svc_cursor_t *cur, struct schema *sc,
                                           int fnum, Mem *m,
                                           unsigned long long genid)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     logmsg(LOGMSG_DEBUG, "%s\n", __func__);
 
     struct field *f;
@@ -965,7 +965,7 @@ done:
 static int fdb_convert_data(svc_cursor_t *cur, unsigned long long *genid,
                             char **data, int *datalen)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     struct dbtable *db = cat->dbs[cur->tblnum];
     struct schema *sc =
         (cur->ixnum < 0) ? db->schema : db->ixschema[cur->ixnum];
@@ -1029,7 +1029,7 @@ int fdb_svc_cursor_find(char *cid, int keylen, char *key, int last,
                         unsigned long long *genid, int *datalen, char **data,
                         char **datacopy, int *datacopylen)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     svc_cursor_t *cur;
     struct dbtable *db;
     struct schema *sc;

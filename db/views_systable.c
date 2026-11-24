@@ -40,8 +40,9 @@ int timepart_systable_timepartitions_collect(void **data, int *nrecords)
         arr[narr].period = strdup(period_to_name(view->period));
         arr[narr].retention = view->retention;
         arr[narr].nshards = view->nshards;
-        arr[narr].version =
-            get_dbtable_by_name(view->shards[0].tblname)->tableversion;
+        /* a shard the catalog does not have has no version */
+        struct dbtable *shard0 = get_dbtable_by_name(view->shards[0].tblname);
+        arr[narr].version = shard0 ? shard0->tableversion : 0;
         arr[narr].shard0name =
             strdup(view->shard0name ? view->shard0name : "<none>");
         arr[narr].starttime = view->starttime;
@@ -117,7 +118,8 @@ int timepart_systable_timepartshards_collect(void **data, int *nrecords)
             arr[narr].low = view->shards[nshard].low;
             arr[narr].high = view->shards[nshard].high;
             db = get_dbtable_by_name(view->shards[nshard].tblname);
-            if (db != NULL)
+            /* a snapshot's table whose files did not open has no handle */
+            if (db != NULL && db->handle != NULL)
                 arr[narr].size_in_bytes = calc_table_size(db, 0);
             if (!arr[narr].name || !arr[narr].shardname) {
                 logmsg(LOGMSG_ERROR, "%s OOM\n", __func__);

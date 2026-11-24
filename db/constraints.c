@@ -2174,7 +2174,7 @@ int verify_constraints_exist(struct dbtable *from_db, struct dbtable *to_db,
                              struct dbtable *new_db,
                              struct schema_change_type *s)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int ii, jj;
     char keytag[MAXTAGLEN];
     struct schema *bky, *fky;

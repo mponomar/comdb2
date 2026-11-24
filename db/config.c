@@ -325,7 +325,7 @@ static int defer_option(char *option, int len, int line)
 int deferred_do_commands(struct dbenv *env, char *option,
                          struct read_lrl_option_type *p, int len)
 {
-    struct catalog *syscat = get_catalog();
+    struct catalog *syscat = get_system_catalog();
     char *tok;
     int st = 0, tlen = 0;
     int rc = 0;
@@ -735,7 +735,7 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
                            struct read_lrl_option_type *options, int len,
                            int *is_table)
 {
-    struct catalog *syscat = get_catalog();
+    struct catalog *syscat = get_system_catalog();
     char *tok;
     int st = 0;
     int ltok;

@@ -180,7 +180,7 @@ static void get_saved_counter_epochs(tran_type *trans, char *tblname, int64_t *a
 
 int load_auto_analyze_counters_tran(tran_type *trans)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int save_freq = bdb_attr_get(thedb->bdb_attr, BDB_ATTR_AA_LLMETA_SAVE_FREQ);
 
     for (int i = 0; i < cat->num_dbs; i++) {
@@ -312,7 +312,7 @@ void get_auto_analyze_tbl_stats(struct dbtable *tbl, int include_updates, int *d
 // print autoanalyze stats
 void stat_auto_analyze(void)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     // refresh from saved if we are not master
     if (thedb->master != gbl_myhostname) {
         tran_type *trans = curtran_gettran();
@@ -370,7 +370,7 @@ void stat_auto_analyze(void)
  */
 void *auto_analyze_main(void *unused)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     if (NULL == get_dbtable_by_name("sqlite_stat1")) {
         logmsg(LOGMSG_DEBUG,
                "ANALYZE REQUIRES sqlite_stat1 to run but table is MISSING\n");

@@ -40,7 +40,7 @@ typedef struct systable_table_metrics {
 } systable_table_metrics_t;
 
 int get_table_metrics(void **data, int *nrecords) {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     *nrecords = cat->num_dbs;
     struct dbtable **dbs = cat->dbs;
     

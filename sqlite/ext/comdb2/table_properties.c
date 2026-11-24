@@ -43,13 +43,18 @@ static void table_properties_gather_data(systable_table_properties_t *arr, struc
     for (int ii = 0; ii < nrecords; ii++) {
         int i = ii + startIndex;
         struct dbtable *db = dbs[ii];
-        bdb_get_compr_flags(db->handle, &odh, &compr, &blob_compr);
-
         arr[i].table_name = strdup(db->tablename);
-        arr[i].type = bdb_get_type_str(db->handle);
-        arr[i].odh = odh ? "Y" : "N";
-        arr[i].compress = bdb_algo2compr(compr);
-        arr[i].blob_compress = bdb_algo2compr(blob_compr);
+        if (db->handle == NULL) {
+            /* a snapshot's table whose files did not open: what the handle
+             * would tell is unknown (NULL) */
+            arr[i].odh = db->odh ? "Y" : "N";
+        } else {
+            bdb_get_compr_flags(db->handle, &odh, &compr, &blob_compr);
+            arr[i].type = bdb_get_type_str(db->handle);
+            arr[i].odh = odh ? "Y" : "N";
+            arr[i].compress = bdb_algo2compr(compr);
+            arr[i].blob_compress = bdb_algo2compr(blob_compr);
+        }
         arr[i].in_place_updates = db->inplace_updates ? "Y" : "N";
         arr[i].instant_schema_change = db->instant_schema_change ? "Y" : "N";
     }
@@ -58,15 +63,17 @@ static void table_properties_gather_data(systable_table_properties_t *arr, struc
 int table_properties_systable_collect(void **data, int *nrecords)
 {
     struct catalog *cat = get_catalog();
-    *nrecords = cat->num_dbs + cat->num_qdbs;
+    /* a snapshot's catalog has no queues yet: the current ones */
+    struct catalog *qcat = get_system_catalog();
+    *nrecords = cat->num_dbs + qcat->num_qdbs;
     systable_table_properties_t *arr = calloc(*nrecords, sizeof(systable_table_properties_t));
 
     if (cat->num_dbs) {
         table_properties_gather_data(arr, cat->dbs, cat->num_dbs, 0);
     }
 
-    if (cat->num_qdbs) {
-        table_properties_gather_data(arr, cat->qdbs, cat->num_qdbs, cat->num_dbs);
+    if (qcat->num_qdbs) {
+        table_properties_gather_data(arr, qcat->qdbs, qcat->num_qdbs, cat->num_dbs);
     }
 
     *data = arr;

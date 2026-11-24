@@ -1270,7 +1270,7 @@ void set_odh_options(struct dbtable *db)
 
 int compare_constraints(const char *table, struct dbtable *newdb)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int i = 0, rc = 0, nvlist = 0;
     struct dbtable **verifylist = NULL;
     struct dbtable *db = get_dbtable_by_name(table);
@@ -1358,7 +1358,7 @@ int compare_constraints(const char *table, struct dbtable *newdb)
 int restore_constraint_pointers_main(struct dbtable *db, struct dbtable *newdb,
                                      int copyof)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int i = 0;
     /* lets deal with pointers...all tables pointing to me must be entered into
      * my 'reverse' */
@@ -1487,7 +1487,7 @@ int compatible_constraint_source(struct dbtable *olddb, struct dbtable *newdb,
                                  struct schema *newsc, const char *key,
                                  FILE *out, struct schema_change_type *s)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     const char *dbname = newdb->tablename;
     int i, j, k;
     for (i = 0; i < cat->num_dbs; ++i) {
@@ -1516,7 +1516,7 @@ int compatible_constraint_source(struct dbtable *olddb, struct dbtable *newdb,
 
 int remove_constraint_pointers(struct dbtable *db)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int i = 0; i < cat->num_dbs; i++) {
         struct dbtable *rdb = cat->dbs[i];
         int j = 0;
@@ -1536,7 +1536,7 @@ int remove_constraint_pointers(struct dbtable *db)
 
 int rename_constraint_pointers(struct dbtable *db, const char *newname)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     for (int i = 0; i < cat->num_dbs; i++) {
         struct dbtable *rdb = cat->dbs[i];
         int j = 0;
@@ -1555,7 +1555,7 @@ int rename_constraint_pointers(struct dbtable *db, const char *newname)
 
 void fix_constraint_pointers(struct dbtable *db, struct dbtable *newdb)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     /* This is a kludge.  Newdb is going away.  Go through all
      * tables.  Any constraints that point to newdb should be
      * changed to point to the same constraint in db. */

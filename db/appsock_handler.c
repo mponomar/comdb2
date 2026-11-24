@@ -139,7 +139,7 @@ void appsock_get_dbinfo2_stats(uint32_t *n_appsock, uint32_t *n_sql)
 static void *thd_appsock_int(appsock_work_args_t *w, int *keepsocket,
                              struct thr_handle *thr_self)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     COMDB2BUF *sb = w->sb;
     comdb2_appsock_t *appsock;
     comdb2_appsock_arg_t arg;

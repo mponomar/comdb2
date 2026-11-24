@@ -432,7 +432,7 @@ int broadcast_prefault(struct dbenv *dbenv, pfrq_t *qdata)
 int process_broadcast_prefault(struct dbenv *dbenv, unsigned char *dta,
                                int dtalen, int is_tcp)
 {
-    struct catalog *syscat = get_catalog();
+    struct catalog *syscat = get_system_catalog();
     int rc;
     const uint8_t *p_buf;
     const uint8_t *p_buf_end;

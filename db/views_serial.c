@@ -812,7 +812,7 @@ err:
 static int timepart_copy_shard_names(char *view_name, char ***shard_names,
                                      int *nshards)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     int rc = 0;

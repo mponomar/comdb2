@@ -1143,7 +1143,7 @@ int analyze_table(char *table, COMDB2BUF *sb, int scale, int override_llmeta, in
 /* Analyze all tables in this database */
 int analyze_database(COMDB2BUF *sb, int scale, int override_llmeta, const char *trigger)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     int rc = 0;
     int i;
     int idx = 0;
@@ -1382,7 +1382,7 @@ error:
 
 void handle_backout(COMDB2BUF *sb, char *table)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     if (check_stat1_and_flag(sb))
         return;
 

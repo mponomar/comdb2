@@ -309,11 +309,11 @@ int rewrite_lrl_remove_tables(const char *lrlname)
 
 #define print_lua_funcs(pfx)                                                   \
     do {                                                                       \
-        int num = listc_size(&get_catalog()->lua_##pfx##funcs);                        \
+        int num = listc_size(&get_system_catalog()->lua_##pfx##funcs);                        \
         if (num) {                                                             \
             cdb2buf_printf(sb_out, #pfx "funcs %d", num);                         \
             struct lua_func_t * func;                                          \
-            LISTC_FOR_EACH(&get_catalog()->lua_##pfx##funcs, func, lnk) {              \
+            LISTC_FOR_EACH(&get_system_catalog()->lua_##pfx##funcs, func, lnk) {              \
                 cdb2buf_printf(sb_out, " %s", func->name);                        \
             }                                                                  \
             cdb2buf_printf(sb_out, "\n");                                         \
@@ -326,7 +326,7 @@ int rewrite_lrl_un_llmeta(const char *p_lrl_fname_in, const char *p_lrl_fname_ou
                           char *p_csc2_paths[], int table_nums[], size_t num_tables, char *out_lrl_dir, int has_sp,
                           int has_user_vers_sp, int has_timepartitions)
 {
-    struct catalog *cat = get_catalog();
+    struct catalog *cat = get_system_catalog();
     unsigned i;
     int fd_out;
     int fd_in;
