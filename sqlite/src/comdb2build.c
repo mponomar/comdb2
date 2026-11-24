@@ -6980,6 +6980,7 @@ cleanup:
 */
 void comdb2DropIndex(Parse *pParse, Token *pName1, Token *pName2, int ifExists)
 {
+    struct catalog *cat = get_catalog();
     if (comdb2IsPrepareOnly(pParse))
         return;
 
@@ -7067,11 +7068,11 @@ void comdb2DropIndex(Parse *pParse, Token *pName1, Token *pName2, int ifExists)
           drop the index if it is, or fail otherwise.
         */
 
-        for (int i = 0; i < thedb->num_dbs; i++) {
-            for (int j = 0; j < thedb->dbs[i]->schema->nix; j++) {
-                if ((strcasecmp(thedb->dbs[i]->schema->ix[j]->csctag,
+        for (int i = 0; i < cat->num_dbs; i++) {
+            for (int j = 0; j < cat->dbs[i]->schema->nix; j++) {
+                if ((strcasecmp(cat->dbs[i]->schema->ix[j]->csctag,
                                 idx_name)) == 0) {
-                    table = thedb->dbs[i];
+                    table = cat->dbs[i];
                     index_count++;
                 }
             }

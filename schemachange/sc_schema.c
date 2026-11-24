@@ -1270,6 +1270,7 @@ void set_odh_options(struct dbtable *db)
 
 int compare_constraints(const char *table, struct dbtable *newdb)
 {
+    struct catalog *cat = get_catalog();
     int i = 0, rc = 0, nvlist = 0;
     struct dbtable **verifylist = NULL;
     struct dbtable *db = get_dbtable_by_name(table);
@@ -1277,7 +1278,7 @@ int compare_constraints(const char *table, struct dbtable *newdb)
 
     /* check reverse constraints for old 'db*' here. there maybe other tables
        referencing us */
-    verifylist = (struct dbtable **)malloc(thedb->num_dbs * sizeof(struct dbtable *));
+    verifylist = (struct dbtable **)malloc(cat->num_dbs * sizeof(struct dbtable *));
     if (verifylist == NULL) {
         logmsg(LOGMSG_ERROR, "error in malloc during verify constraint!\n");
         return -2;
@@ -1326,7 +1327,7 @@ int compare_constraints(const char *table, struct dbtable *newdb)
                         break;
                     }
                 }
-                if (nvlist >= thedb->num_dbs) {
+                if (nvlist >= cat->num_dbs) {
                     logmsg(LOGMSG_ERROR,
                            "error! constraints reference more tables "
                            "than available %d! last tbl '%s' key '%s'\n",
@@ -1357,6 +1358,7 @@ int compare_constraints(const char *table, struct dbtable *newdb)
 int restore_constraint_pointers_main(struct dbtable *db, struct dbtable *newdb,
                                      int copyof)
 {
+    struct catalog *cat = get_catalog();
     int i = 0;
     /* lets deal with pointers...all tables pointing to me must be entered into
      * my 'reverse' */
@@ -1367,8 +1369,8 @@ int restore_constraint_pointers_main(struct dbtable *db, struct dbtable *newdb,
     }
     /* additionally, for each table i'm pointing to in old db, must get its
      * reverse constraint array updated to get all reverse ct *'s removed */
-    for (i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *rdb = thedb->dbs[i];
+    for (i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *rdb = cat->dbs[i];
         if (!strcasecmp(rdb->tablename, newdb->tablename)) {
             rdb = newdb;
         }
@@ -1485,10 +1487,11 @@ int compatible_constraint_source(struct dbtable *olddb, struct dbtable *newdb,
                                  struct schema *newsc, const char *key,
                                  FILE *out, struct schema_change_type *s)
 {
+    struct catalog *cat = get_catalog();
     const char *dbname = newdb->tablename;
     int i, j, k;
-    for (i = 0; i < thedb->num_dbs; ++i) {
-        struct dbtable *db = thedb->dbs[i];
+    for (i = 0; i < cat->num_dbs; ++i) {
+        struct dbtable *db = cat->dbs[i];
         if (strcmp(db->tablename, dbname) == 0)
             continue;
         for (j = 0; j < db->n_constraints; ++j) {
@@ -1513,8 +1516,9 @@ int compatible_constraint_source(struct dbtable *olddb, struct dbtable *newdb,
 
 int remove_constraint_pointers(struct dbtable *db)
 {
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *rdb = thedb->dbs[i];
+    struct catalog *cat = get_catalog();
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *rdb = cat->dbs[i];
         int j = 0;
         Pthread_mutex_lock(rdb->rev_constraints_lk);
         for (j = 0; j < rdb->n_rev_constraints; j++) {
@@ -1532,8 +1536,9 @@ int remove_constraint_pointers(struct dbtable *db)
 
 int rename_constraint_pointers(struct dbtable *db, const char *newname)
 {
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *rdb = thedb->dbs[i];
+    struct catalog *cat = get_catalog();
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *rdb = cat->dbs[i];
         int j = 0;
         Pthread_mutex_lock(rdb->rev_constraints_lk);
         for (j = 0; j < rdb->n_rev_constraints; j++) {
@@ -1550,6 +1555,7 @@ int rename_constraint_pointers(struct dbtable *db, const char *newname)
 
 void fix_constraint_pointers(struct dbtable *db, struct dbtable *newdb)
 {
+    struct catalog *cat = get_catalog();
     /* This is a kludge.  Newdb is going away.  Go through all
      * tables.  Any constraints that point to newdb should be
      * changed to point to the same constraint in db. */
@@ -1557,8 +1563,8 @@ void fix_constraint_pointers(struct dbtable *db, struct dbtable *newdb)
     struct dbtable *rdb;
     constraint_t *ct;
 
-    for (i = 0; i < thedb->num_dbs; i++) {
-        rdb = thedb->dbs[i];
+    for (i = 0; i < cat->num_dbs; i++) {
+        rdb = cat->dbs[i];
         /* fix reverse references */
         if (rdb->n_rev_constraints > 0) {
             Pthread_mutex_lock(rdb->rev_constraints_lk);

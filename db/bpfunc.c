@@ -120,6 +120,7 @@ int bpfunc_check(const uint8_t *data, int32_t data_len, int type)
 
 int exec_create_timepart(void *tran, bpfunc_t *func, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     char *json_cmd = NULL;
     int len = 0;
     int rc;
@@ -129,7 +130,7 @@ int exec_create_timepart(void *tran, bpfunc_t *func, struct errstat *err)
         func->arg->crt_tp->tablename, func->arg->crt_tp->period,
         func->arg->crt_tp->retention, func->arg->crt_tp->start);
     assert(json_cmd);
-    rc = views_do_partition(tran, thedb->timepart_views,
+    rc = views_do_partition(tran, cat->timepart_views,
                             func->arg->crt_tp->partition_name, json_cmd, err);
 
     free(json_cmd);
@@ -163,6 +164,7 @@ static int prepare_create_timepart(bpfunc_t *tp)
 
 int exec_drop_timepart(void *tran, bpfunc_t *func, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     char *json_cmd = NULL;
     int len = 0;
     int rc;
@@ -171,7 +173,7 @@ int exec_drop_timepart(void *tran, bpfunc_t *func, struct errstat *err)
 
     assert(json_cmd);
 
-    rc = views_do_partition(tran, thedb->timepart_views,
+    rc = views_do_partition(tran, cat->timepart_views,
                             func->arg->drop_tp->partition_name, json_cmd, err);
 
     free(json_cmd);

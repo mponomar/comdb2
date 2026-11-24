@@ -1273,13 +1273,14 @@ static int scabort_should_stop(void)
  * coordinators.  Returns -1 if any cancel failed */
 static int cancel_resume_all_tables(hash_t *tables)
 {
+    struct catalog *cat = get_catalog();
     int rc = 0;
-    for (int i = 0; i < thedb->num_dbs; ++i) {
+    for (int i = 0; i < cat->num_dbs; ++i) {
         if (scabort_should_stop())
             return -1;
-        if (hash_find_readonly(tables, thedb->dbs[i]->tablename))
+        if (hash_find_readonly(tables, cat->dbs[i]->tablename))
             continue;
-        if (cancel_resume_schemachange(thedb->dbs[i]->tablename, SC_ABORT_MARKER_REASON) < 0)
+        if (cancel_resume_schemachange(cat->dbs[i]->tablename, SC_ABORT_MARKER_REASON) < 0)
             rc = -1;
     }
     return rc;
@@ -1592,8 +1593,9 @@ static void *scabort_cancel_thd(void *p)
  * that cancelling a create table needs */
 static int resume_sc_aborted(char *abort_filename)
 {
-    for (int i = 0; i < thedb->num_dbs; ++i)
-        thedb->dbs[i]->sc_downgrading = 0;
+    struct catalog *cat = get_catalog();
+    for (int i = 0; i < cat->num_dbs; ++i)
+        cat->dbs[i]->sc_downgrading = 0;
 
     struct scabort_cancel_arg *arg = calloc(1, sizeof(*arg));
     if (!arg || !(arg->tables = hash_init_strcase(0))) {
@@ -1613,6 +1615,7 @@ static int resume_sc_aborted(char *abort_filename)
 
 int resume_schema_change(void)
 {
+    struct catalog *cat = get_catalog();
     int i;
     int rc;
     int scabort = 0;
@@ -1665,50 +1668,50 @@ int resume_schema_change(void)
 
     Pthread_mutex_lock(&sc_resuming_mtx);
     sc_resuming = NULL;
-    for (i = 0; i < thedb->num_dbs; ++i) {
+    for (i = 0; i < cat->num_dbs; ++i) {
         int bdberr;
         void *packed_sc_data = NULL;
         size_t packed_sc_data_len;
 
         // unset downgrading flag
-        thedb->dbs[i]->sc_downgrading = 0;
+        cat->dbs[i]->sc_downgrading = 0;
 
         /* resumed above, with its 2pc schema change */
-        if (hash_find_readonly(sc_2pc_tables, thedb->dbs[i]->tablename))
+        if (hash_find_readonly(sc_2pc_tables, cat->dbs[i]->tablename))
             continue;
 
-        if (bdb_get_in_schema_change(NULL /*tran*/, thedb->dbs[i]->tablename,
+        if (bdb_get_in_schema_change(NULL /*tran*/, cat->dbs[i]->tablename,
                                      &packed_sc_data, &packed_sc_data_len,
                                      &bdberr) ||
             bdberr != BDBERR_NOERROR) {
             logmsg(LOGMSG_WARN,
                    "resume_schema_change: failed to discover "
                    "whether table: %s is in the middle of a schema change\n",
-                   thedb->dbs[i]->tablename);
+                   cat->dbs[i]->tablename);
             continue;
         }
 
         /* if we got some data back, that means we were in a schema change */
         if (packed_sc_data && hash_find_readonly(sc_2pc_tables, SC_2PC_ALL_TABLES)) {
             logmsg(LOGMSG_ERROR, "%s: not resuming %s: a 2pc sc_list could not be read\n", __func__,
-                   thedb->dbs[i]->tablename);
+                   cat->dbs[i]->tablename);
             free(packed_sc_data);
             continue;
         }
         if (packed_sc_data) {
             struct schema_change_type *s;
-            if (!thedb->dbs[i]->timepartition_name) {
+            if (!cat->dbs[i]->timepartition_name) {
                 logmsg(LOGMSG_WARN,
                        "resume_schema_change: table: %s is in the middle of a "
                        "schema change, resuming...\n",
-                       thedb->dbs[i]->tablename);
+                       cat->dbs[i]->tablename);
             } else {
                 logmsg(
                     LOGMSG_WARN,
                     "resume_schema_change: shard: %s for partition: %s is in "
                     "the middle of a schema change, resuming...\n",
-                    thedb->dbs[i]->tablename,
-                    thedb->dbs[i]->timepartition_name);
+                    cat->dbs[i]->tablename,
+                    cat->dbs[i]->timepartition_name);
             }
 
             s = new_schemachange_type();
@@ -1730,7 +1733,7 @@ int resume_schema_change(void)
 
             if (s->kind == SC_BULK_IMPORT) {
                 logmsg(LOGMSG_WARN, "%s: Cancelling resume of schema change because it is a bulk import.\n", __func__);
-                cancel_resume_schemachange(thedb->dbs[i]->tablename, "Bulk import cannot be resumed");
+                cancel_resume_schemachange(cat->dbs[i]->tablename, "Bulk import cannot be resumed");
                 free_schema_change_type(s);
                 continue; /* unmark all ongoing schema changes */
             }
@@ -1747,8 +1750,8 @@ int resume_schema_change(void)
                 logmsg(LOGMSG_ERROR,
                        "%s: Cancelling resume of retroactive partitioning of "
                        "'%s', multitable_ddl is not set\n",
-                       __func__, thedb->dbs[i]->tablename);
-                cancel_resume_schemachange(thedb->dbs[i]->tablename,
+                       __func__, cat->dbs[i]->tablename);
+                cancel_resume_schemachange(cat->dbs[i]->tablename,
                                            "Retroactive partitioning cannot be resumed without multitable_ddl");
                 free_schema_change_type(s);
                 continue;
@@ -1774,7 +1777,7 @@ int resume_schema_change(void)
             uuidstr_t us;
             comdb2uuidstr(s->uuid, us);
 
-            s->timepartition_name = thedb->dbs[i]->timepartition_name;
+            s->timepartition_name = cat->dbs[i]->timepartition_name;
 
             logmsg(LOGMSG_INFO,
                    "%s: resuming schema change: rqid [%llx %s] "
@@ -2375,7 +2378,7 @@ int scdone_abort_cleanup(struct ireq *iq)
         /* Only remove the table this schema change created.  If the add
          * failed early (e.g. table already exists), s->newdb is not set and
          * s->db may point to a pre-existing live table, which must not be
-         * touched.  Backout has already removed newdb from thedb->dbs, so a
+         * touched.  Backout has already removed newdb from cat->dbs, so a
          * table still registered under this name belongs to someone else.
          */
         struct dbtable *newdb = s->newdb;

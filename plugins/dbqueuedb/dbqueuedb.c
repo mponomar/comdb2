@@ -126,10 +126,10 @@ static void coalesce(struct dbenv *dbenv)
 static int wake_all_consumers_all_queues(struct dbenv *dbenv, int force)
 {
     int ii;
-    for (ii = 0; ii < dbenv->num_qdbs; ii++) {
-        if (dbenv->qdbs[ii]->dbtype == DBTYPE_QUEUEDB)
+    for (ii = 0; ii < dbenv->cat.num_qdbs; ii++) {
+        if (dbenv->cat.qdbs[ii]->dbtype == DBTYPE_QUEUEDB)
         {
-            struct dbtable *db = dbenv->qdbs[ii];
+            struct dbtable *db = dbenv->cat.qdbs[ii];
             wake_all_consumers(db, force);
         }
     }
@@ -455,11 +455,11 @@ static void admin(struct dbenv *dbenv, int type)
 
     /* If we are master then make sure all the queues are running */
     if (iammaster && !db_is_exiting()) {
-        for (int ii = 0; ii < dbenv->num_qdbs; ii++) {
-            if (dbenv->qdbs[ii] == NULL)
+        for (int ii = 0; ii < dbenv->cat.num_qdbs; ii++) {
+            if (dbenv->cat.qdbs[ii] == NULL)
                 continue;
-            if (dbenv->qdbs[ii]->dbtype == DBTYPE_QUEUEDB) {
-                struct dbtable *db = dbenv->qdbs[ii];
+            if (dbenv->cat.qdbs[ii]->dbtype == DBTYPE_QUEUEDB) {
+                struct dbtable *db = dbenv->cat.qdbs[ii];
                 consumer_lock_read(db);
                 for (int consumern = 0; consumern < MAXCONSUMERS; consumern++) {
                     struct consumer *consumer = db->consumers[consumern];

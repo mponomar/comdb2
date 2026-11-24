@@ -76,12 +76,13 @@ static void free_list(char **lst, int size)
 static int get_base_table_list(tran_type *trans, char ***table_list,
                                int *table_count)
 {
+    struct catalog *cat = get_catalog();
     *table_count = 0;
 
     struct sql_thread *thd = pthread_getspecific(query_info_key);
     char *usr = thd->clnt->current_user.name;
 
-    char **lst = calloc(thedb->num_dbs, sizeof(char *));
+    char **lst = calloc(cat->num_dbs, sizeof(char *));
     if (!lst) {
         logmsg(LOGMSG_ERROR, "%s:%d out-of-memory\n", __func__, __LINE__);
         return -1;
@@ -90,11 +91,11 @@ static int get_base_table_list(tran_type *trans, char ***table_list,
     int count = 0;
 
     /* List of tables accessible to the current user */
-    for (int i = 0; i < thedb->num_dbs; ++i) {
+    for (int i = 0; i < cat->num_dbs; ++i) {
         char *tbl;
         int err;
 
-        tbl = thedb->dbs[i]->tablename;
+        tbl = cat->dbs[i]->tablename;
         if (bdb_check_user_tbl_access_tran(thedb->bdb_env, trans, usr, tbl,
                                            ACCESS_READ, &err) != 0) {
             continue;

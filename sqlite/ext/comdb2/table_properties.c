@@ -57,15 +57,16 @@ static void table_properties_gather_data(systable_table_properties_t *arr, struc
 
 int table_properties_systable_collect(void **data, int *nrecords)
 {
-    *nrecords = thedb->num_dbs + thedb->num_qdbs;
+    struct catalog *cat = get_catalog();
+    *nrecords = cat->num_dbs + cat->num_qdbs;
     systable_table_properties_t *arr = calloc(*nrecords, sizeof(systable_table_properties_t));
 
-    if (thedb->num_dbs) {
-        table_properties_gather_data(arr, thedb->dbs, thedb->num_dbs, 0);
+    if (cat->num_dbs) {
+        table_properties_gather_data(arr, cat->dbs, cat->num_dbs, 0);
     }
 
-    if (thedb->num_qdbs) {
-        table_properties_gather_data(arr, thedb->qdbs, thedb->num_qdbs, thedb->num_dbs);
+    if (cat->num_qdbs) {
+        table_properties_gather_data(arr, cat->qdbs, cat->num_qdbs, cat->num_dbs);
     }
 
     *data = arr;

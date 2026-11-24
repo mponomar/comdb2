@@ -142,6 +142,7 @@ static int systblConstraintsClose(sqlite3_vtab_cursor *cur){
 */
 static int systblConstraintsNext(sqlite3_vtab_cursor *cur)
 {
+    struct catalog *cat = get_catalog();
     systbl_constraints_cursor *pCur = (systbl_constraints_cursor *)cur;
 
     /* Let's move to the next constraint/rule. */
@@ -156,8 +157,8 @@ again:
 
     switch (pCur->iConstraintType) {
     case CONS_FKEY:
-        if ((pCur->iConstraintid < thedb->dbs[pCur->iRowid]->n_constraints) &&
-            (pCur->iRuleid < thedb->dbs[pCur->iRowid]
+        if ((pCur->iConstraintid < cat->dbs[pCur->iRowid]->n_constraints) &&
+            (pCur->iRuleid < cat->dbs[pCur->iRowid]
                                  ->constraints[pCur->iConstraintid]
                                  .nrules)) {
             return SQLITE_OK;
@@ -166,7 +167,7 @@ again:
         pCur->iRuleid = 0;
         pCur->iConstraintid++;
 
-        if (pCur->iConstraintid < thedb->dbs[pCur->iRowid]->n_constraints) {
+        if (pCur->iConstraintid < cat->dbs[pCur->iRowid]->n_constraints) {
             return SQLITE_OK;
         }
 
@@ -177,7 +178,7 @@ again:
 
     case CONS_CHECK:
         if (pCur->iConstraintid <
-            thedb->dbs[pCur->iRowid]->n_check_constraints) {
+            cat->dbs[pCur->iRowid]->n_check_constraints) {
             return SQLITE_OK;
         }
         break;
@@ -185,10 +186,10 @@ again:
 
     /* Move on to the next (authorized) table. */
     pCur->iRowid++;
-    if (pCur->iRowid < thedb->num_dbs) {
+    if (pCur->iRowid < cat->num_dbs) {
         comdb2_next_allowed_table(&pCur->iRowid);
         /* Make sure we haven't moved past the last table. */
-        if (pCur->iRowid < thedb->num_dbs) {
+        if (pCur->iRowid < cat->num_dbs) {
             /* Start over with FOREIGN KEYs */
             pCur->iConstraintType = CONS_FKEY;
             pCur->iRuleid = 0;
@@ -203,8 +204,9 @@ again:
 static int systblFKeyConstraintsColumn(sqlite3_vtab_cursor *cur,
                                        sqlite3_context *ctx, int i)
 {
+    struct catalog *cat = get_catalog();
     systbl_constraints_cursor *pCur = (systbl_constraints_cursor *)cur;
-    struct dbtable *pDb = thedb->dbs[pCur->iRowid];
+    struct dbtable *pDb = cat->dbs[pCur->iRowid];
     constraint_t *pConstraint = &pDb->constraints[pCur->iConstraintid];
 
   switch( i ){
@@ -270,8 +272,9 @@ static int systblFKeyConstraintsColumn(sqlite3_vtab_cursor *cur,
 static int systblCheckConstraintsColumn(sqlite3_vtab_cursor *cur,
                                         sqlite3_context *ctx, int i)
 {
+    struct catalog *cat = get_catalog();
     systbl_constraints_cursor *pCur = (systbl_constraints_cursor *)cur;
-    struct dbtable *pDb = thedb->dbs[pCur->iRowid];
+    struct dbtable *pDb = cat->dbs[pCur->iRowid];
     check_constraint_t *pConstraint =
         &pDb->check_constraints[pCur->iConstraintid];
 
@@ -370,9 +373,10 @@ static int systblConstraintsRowid(sqlite3_vtab_cursor *cur,
 ** Return TRUE if the cursor has been moved off of the last row of output.
 */
 static int systblConstraintsEof(sqlite3_vtab_cursor *cur){
+    struct catalog *cat = get_catalog();
   systbl_constraints_cursor *pCur = (systbl_constraints_cursor*)cur;
 
-  return pCur->iRowid >= thedb->num_dbs;
+  return pCur->iRowid >= cat->num_dbs;
 }
 
 /*
@@ -386,6 +390,7 @@ static int systblConstraintsFilter(
   int idxNum, const char *idxStr,
   int argc, sqlite3_value **argv
 ){
+    struct catalog *cat = get_catalog();
   systbl_constraints_cursor *pCur = (systbl_constraints_cursor*)pVtabCursor;
 
   pCur->iRowid = 0;
@@ -396,7 +401,7 @@ static int systblConstraintsFilter(
   /* Advance to the first constraint, as it's possible that the cursor will
   ** start on a table without a constraint.
   */
-  if( thedb->dbs[pCur->iRowid]->n_constraints == 0 ){
+  if( cat->dbs[pCur->iRowid]->n_constraints == 0 ){
     systblConstraintsNext(pVtabCursor);
   }
 

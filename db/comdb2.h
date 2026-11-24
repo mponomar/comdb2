@@ -102,6 +102,7 @@ typedef long long tranid_t;
 #include "osqlrpltypes.h"
 #include "macc_glue.h"
 #include "api_history.h"
+#include "catalog.h"
 
 /* buffer offset, given base ptr & right ptr */
 #define BUFOFF(base, right) ((int)(((char *)right) - ((char *)base)))
@@ -746,7 +747,7 @@ typedef struct dbtable {
      * This probably doesn't work that great with constraints (yet).
      */
     struct scplan *plan;
-    int dbs_idx; /* index of us in dbenv->dbs[] */
+    int dbs_idx; /* index of us in dbenv->cat.dbs[] */
 
     struct dbtable *sc_from; /* point to the source db, replace global sc_from */
     struct dbtable *sc_to; /* point to the new db, replace global sc_to */
@@ -917,23 +918,10 @@ struct dbenv {
     /* bdb_environment */
     bdb_state_type *bdb_env;
 
-    /* Tables */
-    int num_dbs;
-    dbtable **dbs;
+    /* the system catalog: tables, queues, views, time partitions, lua sql
+     * functions (catalog.h) */
+    struct catalog cat;
     dbtable static_table;
-    hash_t *db_hash;
-    hash_t *sqlalias_hash;
-
-    /* Queues */
-    int num_qdbs;
-    struct dbtable **qdbs;
-    hash_t *qdb_hash;
-
-    /* Views */
-    hash_t *view_hash;
-
-    LISTC_T(struct lua_func_t) lua_sfuncs;
-    LISTC_T(struct lua_func_t) lua_afuncs;
 
     /* is sql mode enabled? */
     int sql;
@@ -1009,7 +997,6 @@ struct dbenv {
 
     int incoh_notcoherent;
     uint32_t incoh_file, incoh_offset;
-    timepart_views_t *timepart_views;
 
     struct time_metric *service_time;
     struct time_metric *queue_depth;

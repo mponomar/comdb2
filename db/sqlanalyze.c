@@ -1143,6 +1143,7 @@ int analyze_table(char *table, COMDB2BUF *sb, int scale, int override_llmeta, in
 /* Analyze all tables in this database */
 int analyze_database(COMDB2BUF *sb, int scale, int override_llmeta, const char *trigger)
 {
+    struct catalog *cat = get_catalog();
     int rc = 0;
     int i;
     int idx = 0;
@@ -1153,7 +1154,7 @@ int analyze_database(COMDB2BUF *sb, int scale, int override_llmeta, const char *
         return SQLITE_ANALYZE_ALREADY_RUNNING;
 
     /* allocate descriptor */
-    td = calloc(thedb->num_dbs, sizeof(table_descriptor_t));
+    td = calloc(cat->num_dbs, sizeof(table_descriptor_t));
 
     struct sql_thread *thd = pthread_getspecific(query_info_key);
     struct sqlclntstate *clnt = (thd) ? thd->clnt : NULL;
@@ -1163,9 +1164,9 @@ int analyze_database(COMDB2BUF *sb, int scale, int override_llmeta, const char *
     }
 
     /* start analyzing each table */
-    for (i = 0; i < thedb->num_dbs; i++) {
+    for (i = 0; i < cat->num_dbs; i++) {
         /* skip sqlite_stat */
-        if (is_sqlite_stat(thedb->dbs[i]->tablename)) {
+        if (is_sqlite_stat(cat->dbs[i]->tablename)) {
             continue;
         }
 
@@ -1175,11 +1176,11 @@ int analyze_database(COMDB2BUF *sb, int scale, int override_llmeta, const char *
         td[idx].scale = scale;
         td[idx].override_llmeta = override_llmeta;
         td[idx].trigger = trigger;
-        if (thedb->dbs[i]->sqlaliasname)
-            strncpy0(td[idx].table, thedb->dbs[i]->sqlaliasname,
+        if (cat->dbs[i]->sqlaliasname)
+            strncpy0(td[idx].table, cat->dbs[i]->sqlaliasname,
                      sizeof(td[idx].table));
         else
-            strncpy0(td[idx].table, thedb->dbs[i]->tablename,
+            strncpy0(td[idx].table, cat->dbs[i]->tablename,
                     sizeof(td[idx].table));
 
         if (clnt) {
@@ -1381,6 +1382,7 @@ error:
 
 void handle_backout(COMDB2BUF *sb, char *table)
 {
+    struct catalog *cat = get_catalog();
     if (check_stat1_and_flag(sb))
         return;
 
@@ -1394,8 +1396,8 @@ void handle_backout(COMDB2BUF *sb, char *table)
         rc = analyze_backout_table(&clnt, table);
     } else {
         int i = 0;
-        while (i < thedb->num_dbs && rc == 0) {
-            rc = analyze_backout_table(&clnt, thedb->dbs[i]->tablename);
+        while (i < cat->num_dbs && rc == 0) {
+            rc = analyze_backout_table(&clnt, cat->dbs[i]->tablename);
             i++;
         }
     }

@@ -41,6 +41,7 @@ void apply_new_stripe_settings(int newdtastripe, int newblobstripe)
 int open_all_dbs_tran(void *tran);
 int do_alter_stripes_int(struct schema_change_type *s)
 {
+    struct catalog *cat = get_catalog();
     int ii, rc, bdberr;
     int newdtastripe = s->newdtastripe;
     int newblobstripe = s->blobstripe;
@@ -74,8 +75,8 @@ int do_alter_stripes_int(struct schema_change_type *s)
     }
 
     /* Get writelocks on all tables */
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        db = cat->dbs[ii];
         if ((rc = bdb_lock_table_write(db->handle, phys_tran)) != 0) {
             logmsg(LOGMSG_ERROR,
                    "morestripe: couldn't acquire table writelocks\n");
@@ -92,9 +93,9 @@ int do_alter_stripes_int(struct schema_change_type *s)
     /* RENAME BLOB FILES */
     if (newblobstripe && !gbl_blobstripe) {
 
-        for (ii = 0; ii < thedb->num_dbs; ii++) {
+        for (ii = 0; ii < cat->num_dbs; ii++) {
             unsigned long long genid;
-            db = thedb->dbs[ii];
+            db = cat->dbs[ii];
             rc = bdb_rename_blob1(db->handle, phys_tran, &genid, &bdberr);
             if (rc != 0) {
                 logmsg(LOGMSG_ERROR,
@@ -131,8 +132,8 @@ int do_alter_stripes_int(struct schema_change_type *s)
 
     /* CREATE ALL NEW FILES */
     logmsg(LOGMSG_INFO, "Creating new files...\n");
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        db = cat->dbs[ii];
         rc = bdb_create_stripes(db->handle, newdtastripe, newblobstripe,
                                 &bdberr);
         if (rc != 0) {

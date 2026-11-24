@@ -4647,6 +4647,7 @@ static int execute_sql_query(struct sqlthdstate *thd, struct sqlclntstate *clnt)
 static int prepare_engine(struct sqlthdstate *thd, struct sqlclntstate *clnt,
                           int flags)
 {
+    struct catalog *cat = get_catalog();
     int recreate = flags & PREPARE_RECREATE;
 
     struct errstat xerr;
@@ -4780,7 +4781,7 @@ check_version:
             get_copy_rootpages_nolock(thd->sqlthd);
         thd->snap_catalog_id = snap_catalog_id;
         if (clnt->dbtran.cursor_tran) {
-            timepart_views_t *views = snap_catalog_id ? snap_catalog_views(clnt) : thedb->timepart_views;
+            timepart_views_t *views = snap_catalog_id ? snap_catalog_views(clnt) : cat->timepart_views;
             if (views) {
                 const int latched_clnt_is_readonly = clnt->is_readonly;
                 clnt->is_readonly = 0;

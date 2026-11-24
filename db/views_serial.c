@@ -812,12 +812,13 @@ err:
 static int timepart_copy_shard_names(char *view_name, char ***shard_names,
                                      int *nshards)
 {
+    struct catalog *cat = get_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     int rc = 0;
     char **shards;
 
-    views = thedb->timepart_views;
+    views = cat->timepart_views;
 
     Pthread_rwlock_wrlock(&views_lk);
     for (int i = 0; i < views->nviews; i++) {

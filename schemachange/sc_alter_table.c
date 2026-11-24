@@ -1094,6 +1094,7 @@ static int finalize_merge_table(struct ireq *iq, struct schema_change_type *s,
 int finalize_alter_table(struct ireq *iq, struct schema_change_type *s,
                          tran_type *transac)
 {
+    struct catalog *cat = get_catalog();
     int rc = 0, bdberr;
     struct dbtable *db = s->db;
     struct dbtable *newdb = s->newdb;
@@ -1290,7 +1291,7 @@ int finalize_alter_table(struct ireq *iq, struct schema_change_type *s,
 
     /* do we have a piggybacked rename */
     if (!strncasecmp(s->tablename, s->newtable, strlen(s->tablename))) {
-        hash_del(thedb->sqlalias_hash, db);
+        hash_del(cat->sqlalias_hash, db);
         free(db->sqlaliasname);
         db->sqlaliasname = NULL;
     }

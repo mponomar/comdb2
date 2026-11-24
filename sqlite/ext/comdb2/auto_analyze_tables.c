@@ -43,6 +43,7 @@ typedef struct systable_auto_analyze_tables {
 
 int auto_analyze_tables_systable_collect(void **data, int *nrecords)
 {
+    struct catalog *cat = get_catalog();
     *nrecords = 0;
     *data = NULL;
 
@@ -60,14 +61,14 @@ int auto_analyze_tables_systable_collect(void **data, int *nrecords)
         return 0;
     }
 
-    systable_auto_analyze_tables_t *arr = calloc(thedb->num_dbs, sizeof(systable_auto_analyze_tables_t));
+    systable_auto_analyze_tables_t *arr = calloc(cat->num_dbs, sizeof(systable_auto_analyze_tables_t));
     int delta;
     int64_t saved_counter;
     int64_t newautoanalyze_counter;
     double new_aa_percnt;
     int idx;
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *tbl = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *tbl = cat->dbs[i];
         if (is_sqlite_stat(tbl->tablename))
             continue;
 

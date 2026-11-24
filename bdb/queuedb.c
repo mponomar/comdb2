@@ -171,8 +171,8 @@ static void *queuedb_cron_event(struct cron_event *evt, struct errstat *err)
         return NULL; 
     }
     wrlock_schema_lk();
-    for (int i = 0; i < dbenv->num_qdbs; i++) {
-        dbtable *tbl = dbenv->qdbs[i];
+    for (int i = 0; i < dbenv->cat.num_qdbs; i++) {
+        dbtable *tbl = dbenv->cat.qdbs[i];
         if (tbl == NULL) continue;
         bdb_state_type *tbl_bdb_state = tbl->handle;
         if (tbl_bdb_state == NULL) continue;

@@ -150,12 +150,13 @@ master_entry_t *create_master_entry_array(struct dbtable **dbs, int num_dbs,
  */
 void create_sqlite_master()
 {
+    struct catalog *cat = get_catalog();
     assert_wrlock_schema_lk();
     master_entry_t *new_arr = NULL;
     int local_nentries = 0;
 
-    new_arr = create_master_entry_array(thedb->dbs, thedb->num_dbs,
-                                        thedb->view_hash, &local_nentries);
+    new_arr = create_master_entry_array(cat->dbs, cat->num_dbs,
+                                        cat->view_hash, &local_nentries);
     if (!new_arr) {
         logmsg(LOGMSG_ERROR, "%s: MALLOC OOM\n", __func__);
         abort();
@@ -308,7 +309,7 @@ static void *create_master_row_for_view(struct dbview *view, int *sz)
 
 /* Resolve a rootpage to its table NAME from the per-thread rootpage map.
  *
- * Unlike get_sqlite_db() this does not consult thedb->dbs, so it still yields a
+ * Unlike get_sqlite_db() this does not consult the catalog's dbs, so it still yields a
  * usable name for a table that has just been dropped.  That is what error
  * messages need: reading dbtable->tablename after a concurrent DROP is a
  * use-after-free, because the replicant's scdone handler frees the dbtable

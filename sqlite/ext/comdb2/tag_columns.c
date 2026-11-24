@@ -53,15 +53,16 @@ struct systable_tag_col {
 
 int get_tag_columns_details(struct systable_tag_col *data, int ncols)
 {
+    struct catalog *cat = get_catalog();
     sqlite3_int64 tableid;
     int sum, rc;
     struct dbtable *table;
 
     for (tableid = 0, sum = 0;
             comdb2_next_allowed_table(&tableid) == SQLITE_OK &&
-            tableid < thedb->num_dbs && sum < ncols;
+            tableid < cat->num_dbs && sum < ncols;
             ++tableid) {
-        table = thedb->dbs[tableid];
+        table = cat->dbs[tableid];
 
         rc = get_table_tags(table->tablename, &data[sum], 1, ncols - sum);
         if (rc < 0)

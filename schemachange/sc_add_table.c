@@ -296,6 +296,7 @@ int do_add_table(struct ireq *iq, struct schema_change_type *s,
 int finalize_add_table(struct ireq *iq, struct schema_change_type *s,
                        tran_type *tran)
 {
+    struct catalog *cat = get_catalog();
     int rc, bdberr;
     struct dbtable *db = s->db;
 
@@ -389,7 +390,7 @@ int finalize_add_table(struct ireq *iq, struct schema_change_type *s,
         sc_errf(s, "error populating reverse constraints\n");
         return -1;
     }
-    if (thedb->num_dbs >= MAX_NUM_TABLES) {
+    if (cat->num_dbs >= MAX_NUM_TABLES) {
         sc_client_error(s, "error too many tables");
         logmsg(LOGMSG_ERROR, "error too many tables");
         return -1;
@@ -423,11 +424,11 @@ int finalize_add_table(struct ireq *iq, struct schema_change_type *s,
     bdb_set_sc_commit_map_skip(db->handle, 0); /* see do_add_table() */
     rc = add_dbtable_to_thedb_dbs(db);
     if (rc) {
-        sc_errf(s, "Failed to add db to thedb->dbs, rc %d\n", rc);
-        logmsg(LOGMSG_ERROR, "Failed to add db to thedb->dbs, rc %d\n", rc);
+        sc_errf(s, "Failed to add db to cat->dbs, rc %d\n", rc);
+        logmsg(LOGMSG_ERROR, "Failed to add db to cat->dbs, rc %d\n", rc);
         return rc;
     }
-    s->already_finalized = 1; /* done adding to thedb->dbs */
+    s->already_finalized = 1; /* done adding to cat->dbs */
 
     if ((rc = set_header_and_properties(tran, db, s, 0, gbl_init_with_bthash))) {
         sc_errf(s, "Failed to set header rc %d\n", rc);

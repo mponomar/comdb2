@@ -1043,24 +1043,24 @@ static int init_ireq_legacy(struct dbenv *dbenv, struct ireq *iq, COMDB2BUF *sb,
         }
     }
 
-    if (dbenv->num_dbs > 0 && (luxref < 0 || luxref >= dbenv->num_dbs)) {
+    if (dbenv->cat.num_dbs > 0 && (luxref < 0 || luxref >= dbenv->cat.num_dbs)) {
         logmsg(LOGMSG_ERROR, "%s:luxref out of range %d max %d\n", __func__,
-               luxref, dbenv->num_dbs);
+               luxref, dbenv->cat.num_dbs);
         return ERR_REJECTED;
     }
 
     if (gbl_debug_always_reload_schemas_after_recovery) {
         /*
          * HACK: We really should get the schema/table lock here or somewhere so
-         * that `dbenv->dbs[luxref]` doesn't get invalidated/free'd from under us
+         * that `dbenv->cat.dbs[luxref]` doesn't get invalidated/free'd from under us
          * (e.g. if recovery simultaneously reloads all the schema info). This
          * is a workaround to avoid segfaulting in tests that exercise dbinfo2
          * *and* recovery.
          */
         iq->origdb = iq->usedb = &thedb->static_table;
     } else {
-        iq->origdb = dbenv->dbs[luxref]; /*lux is one based*/
-        if (dbenv->num_dbs == 0 || iq->origdb == NULL)
+        iq->origdb = dbenv->cat.dbs[luxref]; /*lux is one based*/
+        if (dbenv->cat.num_dbs == 0 || iq->origdb == NULL)
             iq->origdb = &thedb->static_table;
         iq->usedb = iq->origdb;
     }

@@ -67,7 +67,7 @@ int finalize_add_view(struct ireq *iq, struct schema_change_type *s,
 
     rc = add_view(view);
     if (rc != 0) {
-        sc_errf(s, "Failed to add view to the thedb->view_hash\n");
+        sc_errf(s, "Failed to add view to the cat->view_hash\n");
         goto err;
     }
 

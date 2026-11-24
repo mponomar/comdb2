@@ -432,6 +432,7 @@ int broadcast_prefault(struct dbenv *dbenv, pfrq_t *qdata)
 int process_broadcast_prefault(struct dbenv *dbenv, unsigned char *dta,
                                int dtalen, int is_tcp)
 {
+    struct catalog *syscat = get_catalog();
     int rc;
     const uint8_t *p_buf;
     const uint8_t *p_buf_end;
@@ -468,12 +469,12 @@ int process_broadcast_prefault(struct dbenv *dbenv, unsigned char *dta,
 
     dbix = ntohs(*dbix_peek);
 
-    if (dbix > (thedb->num_dbs - 1)) {
+    if (dbix > (syscat->num_dbs - 1)) {
         free(qdata);
         return 0;
     }
 
-    qdata->db = dbenv->dbs[dbix];
+    qdata->db = dbenv->cat.dbs[dbix];
 
     if (qdata->db->dbtype != DBTYPE_TAGGED_TABLE) {
         /*

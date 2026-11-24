@@ -102,12 +102,13 @@ static int db_cluster(Lua L)
  *
  */
 static int db_comdbg_tables(Lua L) {
+    struct catalog *cat = get_catalog();
     int rownum = 1;
 
     /* TODO: locking protocol for this is... */
     lua_createtable(L, 0, 0);
-    for (int dbn = 0; dbn < thedb->num_dbs; dbn++) {
-        struct dbtable *db = thedb->dbs[dbn];
+    for (int dbn = 0; dbn < cat->num_dbs; dbn++) {
+        struct dbtable *db = cat->dbs[dbn];
         if (db->dbnum) {
             for (int ix = 0; ix < db->nix; ix++) {
                 lua_createtable(L, 8, 0); 

@@ -436,6 +436,7 @@ static int fdb_fetch_blob_into_sqlite_mem(svc_cursor_t *cur, struct schema *sc,
                                           int fnum, Mem *m,
                                           unsigned long long genid)
 {
+    struct catalog *cat = get_catalog();
     logmsg(LOGMSG_DEBUG, "%s\n", __func__);
 
     struct field *f;
@@ -450,7 +451,7 @@ static int fdb_fetch_blob_into_sqlite_mem(svc_cursor_t *cur, struct schema *sc,
     f = &sc->member[fnum];
     blobnum = f->blob_index + 1;
 
-    state = thedb->dbs[cur->tblnum]->handle;
+    state = cat->dbs[cur->tblnum]->handle;
 
     if (is_genid_synthetic(genid)) {
         abort(); /*TODO: support snapisol */
@@ -964,7 +965,8 @@ done:
 static int fdb_convert_data(svc_cursor_t *cur, unsigned long long *genid,
                             char **data, int *datalen)
 {
-    struct dbtable *db = thedb->dbs[cur->tblnum];
+    struct catalog *cat = get_catalog();
+    struct dbtable *db = cat->dbs[cur->tblnum];
     struct schema *sc =
         (cur->ixnum < 0) ? db->schema : db->ixschema[cur->ixnum];
     uint8_t ver;
@@ -1027,6 +1029,7 @@ int fdb_svc_cursor_find(char *cid, int keylen, char *key, int last,
                         unsigned long long *genid, int *datalen, char **data,
                         char **datacopy, int *datacopylen)
 {
+    struct catalog *cat = get_catalog();
     svc_cursor_t *cur;
     struct dbtable *db;
     struct schema *sc;
@@ -1052,7 +1055,7 @@ int fdb_svc_cursor_find(char *cid, int keylen, char *key, int last,
             }
             use_key = cur->outbuf;
         } else {
-            db = thedb->dbs[cur->tblnum];
+            db = cat->dbs[cur->tblnum];
             sc = (cur->ixnum < 0) ? db->schema : db->ixschema[cur->ixnum];
 
             /* convert key to ondisk */
@@ -1073,7 +1076,7 @@ int fdb_svc_cursor_find(char *cid, int keylen, char *key, int last,
         } else {
             assert(cur->ixnum >= 0); /* this path for indexes only */
 
-            int keymax = thedb->dbs[cur->tblnum]->ix_keylen[cur->ixnum];
+            int keymax = cat->dbs[cur->tblnum]->ix_keylen[cur->ixnum];
 
             rc = cur->bdbc->find_last_dup(cur->bdbc, use_key, use_keylen,
                                           keymax, 0, &bdberr);

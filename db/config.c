@@ -325,6 +325,7 @@ static int defer_option(char *option, int len, int line)
 int deferred_do_commands(struct dbenv *env, char *option,
                          struct read_lrl_option_type *p, int len)
 {
+    struct catalog *syscat = get_catalog();
     char *tok;
     int st = 0, tlen = 0;
     int rc = 0;
@@ -360,12 +361,12 @@ int deferred_do_commands(struct dbenv *env, char *option,
             }
         }
 
-        for (int i = 0; i < thedb->num_dbs; ++i) {
-            if (strcasecmp(tablename, env->dbs[i]->tablename) == 0) {
+        for (int i = 0; i < syscat->num_dbs; ++i) {
+            if (strcasecmp(tablename, env->cat.dbs[i]->tablename) == 0) {
                 logmsg(LOGMSG_USER, "comdbg: overriding dbnum for %s (old: %d "
-                       "new: %d)\n", env->dbs[i]->tablename, env->dbs[i]->dbnum,
+                       "new: %d)\n", env->cat.dbs[i]->tablename, env->cat.dbs[i]->dbnum,
                        dbnum);
-                env->dbs[i]->dbnum = dbnum;
+                env->cat.dbs[i]->dbnum = dbnum;
                 break;
             }
         }
@@ -702,11 +703,11 @@ static int new_table_from_schema(struct dbenv *dbenv, char *tblname,
     }
 
     free(csc2);
-    db->dbs_idx = dbenv->num_dbs;
-    dbenv->dbs[dbenv->num_dbs++] = db;
+    db->dbs_idx = dbenv->cat.num_dbs;
+    dbenv->cat.dbs[dbenv->cat.num_dbs++] = db;
 
     /* Add table to the hash. */
-    hash_add(dbenv->db_hash, db);
+    hash_add(dbenv->cat.db_hash, db);
 
     return 0;
 }
@@ -734,6 +735,7 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
                            struct read_lrl_option_type *options, int len,
                            int *is_table)
 {
+    struct catalog *syscat = get_catalog();
     char *tok;
     int st = 0;
     int ltok;
@@ -1077,9 +1079,9 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
     }
 #ifdef COMDB2_TEST
     else if (tokcmp(tok, ltok, "debugqueue") == 0) {
-        int nqdbs = thedb->num_qdbs;
-        thedb->qdbs = realloc(thedb->qdbs, (nqdbs + 1) * sizeof(dbtable *));
-        if (thedb->qdbs == NULL) {
+        int nqdbs = syscat->num_qdbs;
+        syscat->qdbs = realloc(syscat->qdbs, (nqdbs + 1) * sizeof(dbtable *));
+        if (syscat->qdbs == NULL) {
             logmsgperror("realloc");
             return -1;
         }
@@ -1099,15 +1101,15 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
         }
         free(name);
         qdb->consumers[0] = (struct consumer *)calloc(1, sizeof(struct consumer_base));
-        thedb->qdbs[nqdbs] = qdb;
-        ++thedb->num_qdbs;
-        hash_add(thedb->qdb_hash, qdb);
+        syscat->qdbs[nqdbs] = qdb;
+        ++syscat->num_qdbs;
+        hash_add(syscat->qdb_hash, qdb);
     }
 #endif
     else if (tokcmp(tok, ltok, "queuedb") == 0) {
-        int nqdbs = thedb->num_qdbs;
-        thedb->qdbs = realloc(thedb->qdbs, (nqdbs + 1) * sizeof(dbtable *));
-        if (thedb->qdbs == NULL) {
+        int nqdbs = syscat->num_qdbs;
+        syscat->qdbs = realloc(syscat->qdbs, (nqdbs + 1) * sizeof(dbtable *));
+        if (syscat->qdbs == NULL) {
             logmsgperror("realloc");
             return -1;
         }
@@ -1126,8 +1128,8 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
         }
         free(name);
         free(qfname);
-        thedb->qdbs[nqdbs] = qdb;
-        ++thedb->num_qdbs;
+        syscat->qdbs[nqdbs] = qdb;
+        ++syscat->num_qdbs;
     } else if (tokcmp(tok, ltok, "table") == 0) {
         if (is_table) {
             *is_table = 1;
@@ -1149,8 +1151,8 @@ static int read_lrl_option(struct dbenv *dbenv, char *line,
         char *tblname;
         char tmpname[MAXTABLELEN];
 
-        dbenv->dbs = realloc(dbenv->dbs,
-                             (dbenv->num_dbs + 1) * sizeof(struct dbtable *));
+        dbenv->cat.dbs = realloc(dbenv->cat.dbs,
+                             (dbenv->cat.num_dbs + 1) * sizeof(struct dbtable *));
 
         tok = segtok(line, len, &st, &ltok); /* tbl name */
         if (ltok == 0) {

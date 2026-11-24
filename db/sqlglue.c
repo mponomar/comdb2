@@ -1995,9 +1995,10 @@ static void create_sqlite_stat_sqlmaster_record(struct dbtable *tbl)
 
 int create_datacopy_arrays()
 {
+    struct catalog *cat = get_catalog();
     int rc = 0;
-    for (int table = 0; table < thedb->num_dbs && rc == 0; table++) {
-        rc = create_datacopy_array(thedb->dbs[table]);
+    for (int table = 0; table < cat->num_dbs && rc == 0; table++) {
+        rc = create_datacopy_array(cat->dbs[table]);
         if (rc)
             return rc;
     }
@@ -2264,11 +2265,12 @@ int create_sqlmaster_record(struct dbtable *tbl, void *tran)
 /* create and write SQL statements. uses ondisk schema */
 int create_sqlmaster_records(void *tran)
 {
+    struct catalog *cat = get_catalog();
     int table;
     int rc = 0;
     sql_mem_init(NULL);
-    for (table = 0; table < thedb->num_dbs && rc == 0; table++) {
-        rc = create_sqlmaster_record(thedb->dbs[table], tran);
+    for (table = 0; table < cat->num_dbs && rc == 0; table++) {
+        rc = create_sqlmaster_record(cat->dbs[table], tran);
     }
 
     sql_mem_shutdown(NULL);
@@ -2446,6 +2448,7 @@ static int do_syntax_check(struct dbtable *tbl)
  */
 int sql_syntax_check(struct ireq *iq, struct dbtable *db)
 {
+    struct catalog *cat = get_catalog();
     int rc = 0;
     int resolve_rc = 0;
     sqlite3 *hndl = NULL;
@@ -2469,7 +2472,7 @@ int sql_syntax_check(struct ireq *iq, struct dbtable *db)
         sql_mem_shutdown(NULL);
         return -1;
     }
-    ents = create_master_entry_array(&db, 1, thedb->view_hash, &nents);
+    ents = create_master_entry_array(&db, 1, cat->view_hash, &nents);
     if (!ents) {
         logmsg(LOGMSG_ERROR, "%s: failed to create master entries\n", __func__);
         sql_mem_shutdown(NULL);
@@ -2538,6 +2541,7 @@ done:
 */
 int resolve_sfuncs_for_db(struct dbenv* thedb)
 {
+    struct catalog *cat = get_catalog();
     int rc = 0;
     sqlite3 * hndl;
     struct sqlclntstate clnt;
@@ -2567,10 +2571,10 @@ int resolve_sfuncs_for_db(struct dbenv* thedb)
     }
     got_curtran = 1;
 
-    for (int tbl_idx = 0; tbl_idx < thedb->num_dbs; ++tbl_idx) {
-        struct dbtable *tbl = thedb->dbs[tbl_idx];
+    for (int tbl_idx = 0; tbl_idx < cat->num_dbs; ++tbl_idx) {
+        struct dbtable *tbl = cat->dbs[tbl_idx];
         if (!is_sqlite_stat(tbl->tablename))
-            resolve_sfuncs_for_table(hndl, thedb->dbs[tbl_idx]);
+            resolve_sfuncs_for_table(hndl, cat->dbs[tbl_idx]);
     }
 
 done:
@@ -2919,7 +2923,7 @@ void clnt_reset_release_state(struct sqlclntstate *clnt)
  * was waiting on exactly that lock, it proceeds and frees the dbtable/schema
  * while this cursor still holds a pointer to them.  We therefore re-resolve the
  * table from the thread's rootpage map (which looks it up by name against the
- * live thedb->dbs) and only compare afterwards.
+ * the live catalog's dbs) and only compare afterwards.
  *
  * Compares TABLE VERSION, not schema object identity:
  *   db == NULL                     -> dropped (or renamed out from under us)
@@ -7116,7 +7120,7 @@ int sqlite3BtreeMovetoUnpacked(BtCursor *pCur, /* The cursor to be moved */
 /* here, if we are a splinter, we update the key properly */
 #if 0
         if(thd->crtshard >=  1) {
-            struct db *db = thedb->dbs[pCur->tblnum];
+            struct db *db = cat->dbs[pCur->tblnum];
             shard_limits_t*shards = db->shards[pCur->ixnum];
 
             /* if the key is before our start, update the search to start

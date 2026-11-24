@@ -112,6 +112,7 @@ static void watchdogsql(void)
 
 static void *watchdog_thread(void *arg)
 {
+    struct catalog *cat = get_catalog();
     comdb2_name_thread(__func__);
     void *ptr;
     pthread_t dummy_tid;
@@ -327,7 +328,7 @@ static void *watchdog_thread(void *arg)
         int one = 1;
         if (CAS32(gbl_trigger_timepart, one, 0)) {
             if (thedb->master == gbl_myhostname) {
-                rc = views_cron_restart(thedb->timepart_views);
+                rc = views_cron_restart(cat->timepart_views);
                 if (rc == VIEW_ERR_BUSY) {
                     /* views_lk is busy: retry on the next loop */
                     XCHANGE32(gbl_trigger_timepart, 1);

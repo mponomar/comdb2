@@ -282,6 +282,7 @@ static void compr_stat(CompStruct *comp)
 
 static void *handle_comptest_thd(void *_arg)
 {
+    struct catalog *cat = get_catalog();
     comdb2_name_thread(__func__);
     CompArg *arg = _arg;
     CompStruct comp = {0};
@@ -314,8 +315,8 @@ static void *handle_comptest_thd(void *_arg)
     for (i = 0; i < MAXBLOBS; ++i) {
         blob_pos[i] = i;
     }
-    for (i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *db = thedb->dbs[i];
+    for (i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *db = cat->dbs[i];
         if (strcmp(arg->table, "cdb2justcrle") == 0) {
             comp.just_crle = 1;
         } else if (strcmp(arg->table, "-all") != 0) {

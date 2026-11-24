@@ -55,14 +55,15 @@ static void free_index_usage(void *recsp, int nrecs) {
 }
 
 static int get_index_usage(void **recsp, int *nrecs) {
+    struct catalog *cat = get_catalog();
     struct dbtable *db;
     struct index_usage *ixs = NULL;
     int allocated = 0;
     int nix = 0;
 
 
-    for (int dbn = 0; dbn < thedb->num_dbs; dbn++) {
-        db = thedb->dbs[dbn];
+    for (int dbn = 0; dbn < cat->num_dbs; dbn++) {
+        db = cat->dbs[dbn];
         if (strncmp(db->tablename, "sqlite_stat", strlen("sqlite_stat")) == 0)
             continue;
         for (int ixnum = 0; ixnum < db->nix; ixnum++) {

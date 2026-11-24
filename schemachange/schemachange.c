@@ -1059,6 +1059,7 @@ static int add_table_for_recovery(struct ireq *iq, struct schema_change_type *s)
 /* Make sure that logical recovery has tables to work with */
 int add_schema_change_tables()
 {
+    struct catalog *cat = get_catalog();
     int rc;
     int scabort = 0;
 
@@ -1072,18 +1073,18 @@ int add_schema_change_tables()
     struct ireq iq;
     init_fake_ireq(thedb, &iq);
 
-    for (int i = 0; i < thedb->num_dbs; ++i) {
+    for (int i = 0; i < cat->num_dbs; ++i) {
         int bdberr;
         void *packed_sc_data = NULL;
         size_t packed_sc_data_len = 0;
-        if (bdb_get_in_schema_change(NULL /*tran*/, thedb->dbs[i]->tablename,
+        if (bdb_get_in_schema_change(NULL /*tran*/, cat->dbs[i]->tablename,
                                      &packed_sc_data, &packed_sc_data_len,
                                      &bdberr) ||
             bdberr != BDBERR_NOERROR) {
             logmsg(LOGMSG_ERROR,
                    "%s: failed to discover "
                    "whether table: %s is in the middle of a schema change\n",
-                   __func__, thedb->dbs[i]->tablename);
+                   __func__, cat->dbs[i]->tablename);
             continue;
         }
 
@@ -1092,7 +1093,7 @@ int add_schema_change_tables()
             struct schema_change_type *s;
             logmsg(LOGMSG_WARN, "%s: table: %s is in the middle of a "
                                 "schema change, adding table...\n",
-                   __func__, thedb->dbs[i]->tablename);
+                   __func__, cat->dbs[i]->tablename);
 
             s = new_schemachange_type();
             if (!s) {
@@ -1119,7 +1120,7 @@ int add_schema_change_tables()
                 comdb2_location("marker", "%s.scabort", thedb->envname);
             if (access(abort_filename, F_OK) == 0) {
                 logmsg(LOGMSG_WARN, "%s: found '%s', not adding tables of %s\n", __func__, abort_filename,
-                       thedb->dbs[i]->tablename);
+                       cat->dbs[i]->tablename);
                 scabort = 1;
             }
 

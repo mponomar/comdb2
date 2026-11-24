@@ -802,7 +802,7 @@ int list_running_schema_changes(struct running_sc_info **info, int *num_running_
     for (sc_table = hash_first(sc_tables, &entry, &bucket); sc_table;
          sc_table = hash_next(sc_tables, &entry, &bucket)) {
 
-        /* get_dbtable_by_name looks at thedb->db_hash, so caller must
+        /* get_dbtable_by_name looks at cat->db_hash, so caller must
          * hold the schema lock */
         struct dbtable *db = get_dbtable_by_name(sc_table->tablename);
 

@@ -23,11 +23,12 @@
 
 int close_all_dbs_tran(tran_type *tran)
 {
+    struct catalog *cat = get_catalog();
     int ii, rc, bdberr;
     struct dbtable *db;
     logmsg(LOGMSG_DEBUG, "Closing all tables...\n");
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        db = cat->dbs[ii];
         rc = bdb_close_only_sc(db->handle, tran, &bdberr);
         if (rc != 0) {
             logmsg(LOGMSG_ERROR, "failed closing table '%s': %d\n",
@@ -46,11 +47,12 @@ int close_all_dbs(void)
 
 int open_all_dbs_tran(void *tran)
 {
+    struct catalog *cat = get_catalog();
     int ii, rc, bdberr;
     struct dbtable *db;
     logmsg(LOGMSG_DEBUG, "Opening all tables\n");
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        db = cat->dbs[ii];
         rc = bdb_open_again_tran(db->handle, tran, &bdberr);
         if (rc != 0) {
             logmsg(LOGMSG_ERROR,

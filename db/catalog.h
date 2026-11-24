@@ -31,6 +31,7 @@
  */
 
 #include <bdb_api.h>
+#include <pthread.h>
 #include <plhash_glue.h>
 #include <list.h>
 
@@ -52,6 +53,18 @@ struct catalog_table {
     void *priv;         /* the loader's */
 };
 
+/*
+ * A catalog: the db objects code runs against.  The system catalog
+ * (thedb->cat) is the current one; startup builds it and schema change
+ * changes it in place.  A snapshot's catalog is what llmeta named as of its
+ * start LSN (snap_catalog.c).
+ *
+ * tables, timepart_str: what catalog_read_meta() and catalog_read_tables()
+ * read; startup moves the tables into dbs and the hashes.  dbs, the hashes,
+ * the queues and timepart_views are filled in the system catalog only, for
+ * now.
+ */
+struct timepart_views;
 struct catalog {
     int ntables;
     struct catalog_table *tables; /* in llmeta order */
@@ -60,7 +73,24 @@ struct catalog {
     int lua_funcs_init;           /* the lists below are initialized */
     LISTC_T(struct lua_func_t) lua_sfuncs; /* the lua sql functions: scalar */
     LISTC_T(struct lua_func_t) lua_afuncs; /* and aggregate */
+
+    /* the tables; a table's dbs_idx is its index in dbs */
+    int num_dbs;
+    struct dbtable **dbs;
+    hash_t *db_hash;       /* the tables by name */
+    hash_t *sqlalias_hash; /* and by sql alias */
+    pthread_rwlock_t lk;   /* the system catalog: dbs, num_dbs and the hashes above */
+
+    /* the queues */
+    int num_qdbs;
+    struct dbtable **qdbs;
+    hash_t *qdb_hash;
+
+    struct timepart_views *timepart_views; /* the time partitions */
 };
+
+/* The catalog of the running code: the system catalog, for now */
+struct catalog *get_catalog(void);
 
 /* 1 if the lua sql functions a and b have the same names and flags */
 int catalog_same_lua_funcs(void *a, void *b);

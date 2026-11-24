@@ -18,7 +18,8 @@
 
 int timepart_systable_timepartitions_collect(void **data, int *nrecords)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     systable_timepartition_t *arr = NULL;
     int narr = 0;
@@ -82,7 +83,8 @@ void timepart_systable_timepartitions_free(void *arr, int nrecords)
 
 int timepart_systable_timepartshards_collect(void **data, int *nrecords)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     systable_timepartshard_t *arr = NULL;
     int nshard;
@@ -162,7 +164,8 @@ void timepart_systable_timepartevents_free(void *arr, int nrecords)
 
 int timepart_systable_timepartpermissions_collect(void **data, int *nrecords)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     char **arr = NULL;
     int narr = 0;
@@ -216,18 +219,20 @@ void timepart_systable_timepartpermissions_free(void *arr, int nrecords)
 
 int timepart_systable_num_tables_and_views()
 {
-    return thedb->num_dbs + timepart_num_views();
+    struct catalog *cat = get_catalog();
+    return cat->num_dbs + timepart_num_views();
 }
 
 int timepart_systable_next_allowed(sqlite3_int64 *tabId)
 {
+    struct catalog *cat = get_catalog();
     struct sql_thread *thd;
     int bdberr, ii;
     timepart_view_t *view;
-    timepart_views_t *views = thedb->timepart_views;
+    timepart_views_t *views = cat->timepart_views;
 
-    if ((ii = *tabId) >= thedb->num_dbs)
-        ii -= thedb->num_dbs;
+    if ((ii = *tabId) >= cat->num_dbs)
+        ii -= cat->num_dbs;
 
     thd = pthread_getspecific(query_info_key);
 
@@ -242,16 +247,17 @@ int timepart_systable_next_allowed(sqlite3_int64 *tabId)
 
 struct dbtable *timepart_systable_shard0(sqlite3_int64 tabId)
 {
+    struct catalog *cat = get_catalog();
     static dbtable empty = {0};
     struct dbtable *rv = NULL;
     timepart_view_t *view;
     int ii;
 
-    if ((ii = tabId) >= thedb->num_dbs)
-        ii -= thedb->num_dbs;
+    if ((ii = tabId) >= cat->num_dbs)
+        ii -= cat->num_dbs;
 
     if (ii < timepart_num_views()) {
-        view = thedb->timepart_views->views[ii];
+        view = cat->timepart_views->views[ii];
         if (view->nshards > 0)
             rv = get_dbtable_by_name(view->shards[0].tblname);
     }

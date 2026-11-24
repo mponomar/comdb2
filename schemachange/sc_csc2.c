@@ -271,39 +271,40 @@ int get_generic_csc2_fname(const struct dbtable *db, char *fname, size_t fname_l
 /* write out all the schemas from meta for all open tables to disk */
 int dump_all_csc2_to_disk()
 {
+    struct catalog *cat = get_catalog();
     int ii;
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        if (thedb->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        if (cat->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
             int rc;
             int version;
             char *meta_csc2 = NULL;
             int meta_csc2_len;
 
-            version = get_csc2_version(thedb->dbs[ii]->tablename);
+            version = get_csc2_version(cat->dbs[ii]->tablename);
             if (version < 0) {
                 logmsg(LOGMSG_ERROR,
                        "dump_all_csc2_to_disk: error getting current schema "
                        "version for table %s\n",
-                       thedb->dbs[ii]->tablename);
+                       cat->dbs[ii]->tablename);
                 return -1;
             }
 
-            rc = get_csc2_file(thedb->dbs[ii]->tablename, version, &meta_csc2,
+            rc = get_csc2_file(cat->dbs[ii]->tablename, version, &meta_csc2,
                                &meta_csc2_len);
             if (rc != 0 || !meta_csc2) {
                 logmsg(LOGMSG_ERROR,
                        "dump_all_csc2_to_disk: could not load meta schema %d "
                        "for table %s rcode %d\n",
-                       version, thedb->dbs[ii]->tablename, rc);
+                       version, cat->dbs[ii]->tablename, rc);
                 return -1;
             }
 
-            rc = write_csc2_file(thedb->dbs[ii], meta_csc2);
+            rc = write_csc2_file(cat->dbs[ii], meta_csc2);
             free(meta_csc2);
             if (rc != 0) {
                 logmsg(LOGMSG_ERROR,
                        "error printing out schema for table '%s'\n",
-                       thedb->dbs[ii]->tablename);
+                       cat->dbs[ii]->tablename);
                 return -1;
             }
         }

@@ -626,14 +626,14 @@ static int64_t refresh_diskspace(struct dbenv *dbenv, tran_type *tran)
     static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
     Pthread_mutex_lock(&lk);
 
-    for(ndb = 0; ndb < dbenv->num_dbs; ndb++)
+    for(ndb = 0; ndb < dbenv->cat.num_dbs; ndb++)
     {
-        db = dbenv->dbs[ndb];
+        db = dbenv->cat.dbs[ndb];
         total += calc_table_size_tran(tran, db, 0);
     }
-    for(ndb = 0; ndb < dbenv->num_qdbs; ndb++)
+    for(ndb = 0; ndb < dbenv->cat.num_qdbs; ndb++)
     {
-        db = dbenv->qdbs[ndb];
+        db = dbenv->cat.qdbs[ndb];
         total += calc_table_size_tran(tran, db, 0);
     }
     total += bdb_logs_size(dbenv->bdb_env, &num_logs);

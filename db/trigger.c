@@ -293,6 +293,7 @@ void trigger_reg_to_cpu(trigger_reg_t *t)
 
 int trigger_stat()
 {
+    struct catalog *cat = get_catalog();
     GET_BDB_STATE(bdb_state);
     if (!bdb_amimaster(bdb_state)) {
         logmsg(LOGMSG_USER, "%s: cannot run on replicant\n", __func__);
@@ -300,8 +301,8 @@ int trigger_stat()
     }
     Pthread_mutex_lock(&trighash_lk);
     time_t now = time(NULL);
-    for (int i = 0; i < thedb->num_qdbs; ++i) {
-        struct dbtable *qdb = thedb->qdbs[i];
+    for (int i = 0; i < cat->num_qdbs; ++i) {
+        struct dbtable *qdb = cat->qdbs[i];
         consumer_lock_read(qdb);
         /* protect us from incomplete triggers (e.g., an old-style queue without a consumer */
         if (qdb->consumers[0] == NULL) {

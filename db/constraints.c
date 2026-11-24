@@ -1870,11 +1870,11 @@ int verify_add_constraints(struct ireq *iq, void *trans, int *errout)
 void dump_all_constraints(struct dbenv *env)
 {
     int i = 0;
-    for (i = 0; i < env->num_dbs; i++) {
-        dump_constraints(env->dbs[i]);
+    for (i = 0; i < env->cat.num_dbs; i++) {
+        dump_constraints(env->cat.dbs[i]);
     }
-    for (i = 0; i < env->num_dbs; i++) {
-        dump_rev_constraints(env->dbs[i]);
+    for (i = 0; i < env->cat.num_dbs; i++) {
+        dump_rev_constraints(env->cat.dbs[i]);
     }
 }
 
@@ -2174,14 +2174,15 @@ int verify_constraints_exist(struct dbtable *from_db, struct dbtable *to_db,
                              struct dbtable *new_db,
                              struct schema_change_type *s)
 {
+    struct catalog *cat = get_catalog();
     int ii, jj;
     char keytag[MAXTAGLEN];
     struct schema *bky, *fky;
     int n_errors = 0;
 
     if (!from_db) {
-        for (ii = 0; ii < thedb->num_dbs; ii++) {
-            from_db = get_newer_db(thedb->dbs[ii], new_db);
+        for (ii = 0; ii < cat->num_dbs; ii++) {
+            from_db = get_newer_db(cat->dbs[ii], new_db);
             n_errors += verify_constraints_exist(
                 from_db, from_db == to_db ? NULL : to_db, new_db, s);
         }

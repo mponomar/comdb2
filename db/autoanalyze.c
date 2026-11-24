@@ -180,10 +180,11 @@ static void get_saved_counter_epochs(tran_type *trans, char *tblname, int64_t *a
 
 int load_auto_analyze_counters_tran(tran_type *trans)
 {
+    struct catalog *cat = get_catalog();
     int save_freq = bdb_attr_get(thedb->bdb_attr, BDB_ATTR_AA_LLMETA_SAVE_FREQ);
 
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *tbl = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *tbl = cat->dbs[i];
         if (is_sqlite_stat(tbl->tablename))
             continue;
 
@@ -311,6 +312,7 @@ void get_auto_analyze_tbl_stats(struct dbtable *tbl, int include_updates, int *d
 // print autoanalyze stats
 void stat_auto_analyze(void)
 {
+    struct catalog *cat = get_catalog();
     // refresh from saved if we are not master
     if (thedb->master != gbl_myhostname) {
         tran_type *trans = curtran_gettran();
@@ -347,8 +349,8 @@ void stat_auto_analyze(void)
     int64_t saved_counter;
     int64_t newautoanalyze_counter;
     double new_aa_percnt;
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *tbl = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *tbl = cat->dbs[i];
         if (is_sqlite_stat(tbl->tablename)) continue;
         get_auto_analyze_tbl_stats(tbl, include_updates, &delta, &saved_counter, &newautoanalyze_counter, &new_aa_percnt);
         int64_t lastepoch = ATOMIC_LOAD64(tbl->aa_lastepoch);
@@ -368,6 +370,7 @@ void stat_auto_analyze(void)
  */
 void *auto_analyze_main(void *unused)
 {
+    struct catalog *cat = get_catalog();
     if (NULL == get_dbtable_by_name("sqlite_stat1")) {
         logmsg(LOGMSG_DEBUG,
                "ANALYZE REQUIRES sqlite_stat1 to run but table is MISSING\n");
@@ -400,12 +403,12 @@ void *auto_analyze_main(void *unused)
 
     rdlock_schema_lk();
     // for each table update the counters
-    for (int i = 0; i < thedb->num_dbs; i++) {
+    for (int i = 0; i < cat->num_dbs; i++) {
         if (thedb->master != gbl_myhostname ||
             get_schema_change_in_progress(__func__, __LINE__))
             break;
 
-        struct dbtable *tbl = thedb->dbs[i];
+        struct dbtable *tbl = cat->dbs[i];
         if (is_sqlite_stat(tbl->tablename))
             continue;
 

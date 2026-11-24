@@ -4216,12 +4216,13 @@ static int init_queue_odh_llmeta(struct dbtable *d, int *compr, int *persist,
 
 void get_disable_skipscan_all() 
 {
+    struct catalog *cat = get_catalog();
 #ifdef DEBUGSKIPSCAN
     logmsg(LOGMSG_WARN, "get_disable_skipscan_all() called\n");
 #endif
     tran_type *tran = curtran_gettran();
-    for (int ii = 0; ii < thedb->num_dbs; ii++) {
-        struct dbtable *d = thedb->dbs[ii];
+    for (int ii = 0; ii < cat->num_dbs; ii++) {
+        struct dbtable *d = cat->dbs[ii];
         catalog_load_table_skipscan(tran, d);
     }
     curtran_puttran(tran);
@@ -4237,8 +4238,8 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
     int rc;
 
     /* open tables */
-    for (ii = 0; ii < dbenv->num_dbs; ii++) {
-        db = dbenv->dbs[ii];
+    for (ii = 0; ii < dbenv->cat.num_dbs; ii++) {
+        db = dbenv->cat.dbs[ii];
 
         if (db->dbnum)
             logmsg(LOGMSG_INFO, "open table '%s' (dbnum %d)\n", db->tablename,
@@ -4272,9 +4273,9 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
         }
     }
     /* open queues */
-    for (ii = 0; ii < dbenv->num_qdbs; ii++) {
+    for (ii = 0; ii < dbenv->cat.num_qdbs; ii++) {
         int pagesize;
-        db = dbenv->qdbs[ii];
+        db = dbenv->cat.qdbs[ii];
         logmsg(LOGMSG_INFO, "open queue '%s'\n", db->tablename);
 
         /* Work out best page size for the expected average item size. */
@@ -4326,8 +4327,8 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
     if (!dbenv->meta) {
         /* open the meta file for the "static table". */
         (void)open_auxdbs(&dbenv->static_table, 0);
-        for (ii = 0; ii < dbenv->num_dbs; ii++) {
-            rc = open_auxdbs(dbenv->dbs[ii], 0);
+        for (ii = 0; ii < dbenv->cat.num_dbs; ii++) {
+            rc = open_auxdbs(dbenv->cat.dbs[ii], 0);
             /* We still have production comdb2s that don't have meta, so we
              * can't
              * make this a fatal error. -- Sam J */
@@ -4347,8 +4348,8 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
     fix_blobstripe_genids(tran);
 
     /* read queue odh and compression information */
-    for (ii = 0; ii < dbenv->num_qdbs; ii++) {
-        struct dbtable *queue = dbenv->qdbs[ii];
+    for (ii = 0; ii < dbenv->cat.num_qdbs; ii++) {
+        struct dbtable *queue = dbenv->cat.qdbs[ii];
         int compress;
         int persist;
         if (gbl_create_mode) {
@@ -4366,8 +4367,8 @@ int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags)
         set_bdb_queue_option_flags(queue, queue->odh, compress, persist);
     }
 
-    for (ii = 0; ii < dbenv->num_dbs; ii++) {
-        struct dbtable *tbl = dbenv->dbs[ii];
+    for (ii = 0; ii < dbenv->cat.num_dbs; ii++) {
+        struct dbtable *tbl = dbenv->cat.dbs[ii];
 
         if (gbl_import_mode && bulk_import_tmpdb_should_ignore_table(tbl->tablename)) {
             continue;
@@ -4476,8 +4477,9 @@ int backend_open(struct dbenv *dbenv)
 
 void fix_blobstripe_genids(tran_type *tran)
 {
-    for (int ii = 0; ii < thedb->num_dbs; ii++)
-        catalog_load_table_blobstripe(tran, thedb->dbs[ii]);
+    struct catalog *cat = get_catalog();
+    for (int ii = 0; ii < cat->num_dbs; ii++)
+        catalog_load_table_blobstripe(tran, cat->dbs[ii]);
 }
 
 int gbl_instrument_consumer_lock = 0;
@@ -4510,8 +4512,8 @@ void consumer_unlock_int(dbtable *db, const char *func, int line)
 int fix_consumers_with_bdblib(struct dbenv *dbenv)
 {
     int ii;
-    for (ii = 0; ii < dbenv->num_qdbs; ii++) {
-        dbtable *db = dbenv->qdbs[ii];
+    for (ii = 0; ii < dbenv->cat.num_qdbs; ii++) {
+        dbtable *db = dbenv->cat.qdbs[ii];
         int consumern;
         consumer_lock_read(db);
 
@@ -4537,8 +4539,8 @@ int fix_consumers_with_bdblib(struct dbenv *dbenv)
 /*close engine. */
 int backend_close(struct dbenv *dbenv)
 {
-    if (dbenv->timepart_views) {
-        views_signal(dbenv->timepart_views);
+    if (dbenv->cat.timepart_views) {
+        views_signal(dbenv->cat.timepart_views);
     }
 
     return bdb_close_env(dbenv->bdb_env);
@@ -5864,14 +5866,15 @@ uint64_t calc_table_size(struct dbtable *db, int skip_blobs)
 
 void compr_print_stats()
 {
+    struct catalog *cat = get_catalog();
     int ii;
     int odh, compr, blob_compr;
 
     logmsg(LOGMSG_USER, "COMPRESSION FLAGS\n");
     logmsg(LOGMSG_USER, "These apply to new records only!\n");
 
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        struct dbtable *db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        struct dbtable *db = cat->dbs[ii];
         bdb_get_compr_flags(db->handle, &odh, &compr, &blob_compr);
 
         logmsg(LOGMSG_USER, "[%-16s] ", db->tablename);
@@ -5886,9 +5889,10 @@ void compr_print_stats()
 
 void print_tableparams()
 {
+    struct catalog *cat = get_catalog();
     int ii;
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        struct dbtable *db = thedb->dbs[ii];
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        struct dbtable *db = cat->dbs[ii];
         logmsg(LOGMSG_USER, "[%-16s] ", db->tablename);
 
         int bdberr = 0;
@@ -6461,19 +6465,20 @@ int timepart_systable_next_allowed(sqlite3_int64 *tabId);
  */
 int comdb2_next_allowed_table(sqlite3_int64 *tabId)
 {
+    struct catalog *cat = get_catalog();
     struct dbtable *pDb;
     struct sql_thread *thd;
     char *tablename;
     int bdberr;
     int rc;
 
-    if (*tabId >= thedb->num_dbs)
+    if (*tabId >= cat->num_dbs)
         return timepart_systable_next_allowed(tabId);
 
     thd = pthread_getspecific(query_info_key);
 
-    while (*tabId < thedb->num_dbs) {
-        pDb = thedb->dbs[*tabId];
+    while (*tabId < cat->num_dbs) {
+        pDb = cat->dbs[*tabId];
         /* lets skip shard names, and undecided 2pc ddl tables as sqlite_master does */
         if (!pDb->timepartition_name && !disttxn_ddl_table_pending(pDb->tablename)) {
             tablename = pDb->tablename;
@@ -6493,7 +6498,8 @@ struct dbtable *timepart_systable_shard0(sqlite3_int64 tabId);
 
 struct dbtable *comdb2_get_dbtable_or_shard0(sqlite3_int64 tabId)
 {
-    return ((tabId < thedb->num_dbs) ? thedb->dbs[tabId] : timepart_systable_shard0(tabId));
+    struct catalog *cat = get_catalog();
+    return ((tabId < cat->num_dbs) ? cat->dbs[tabId] : timepart_systable_shard0(tabId));
 }
 
 int comdb2_is_user_op(char *user, char *password)

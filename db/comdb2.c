@@ -557,7 +557,6 @@ struct dbenv *thedb;              /*handles 1 db for now*/
 
 int gbl_exclusive_blockop_qconsume = 0;
 pthread_rwlock_t gbl_block_qconsume_lock = PTHREAD_RWLOCK_INITIALIZER;
-pthread_rwlock_t thedb_lock = PTHREAD_RWLOCK_INITIALIZER;
 
 int gbl_malloc_regions = 1;
 int gbl_rowlocks = 0;
@@ -870,52 +869,61 @@ inline int getdatsize(const dbtable *tbl)
 /*lookup dbs..*/
 dbtable *getdbbynum(int num)
 {
+    struct catalog *cat = get_catalog();
     int ii;
     dbtable *p_db = NULL;
-    Pthread_rwlock_rdlock(&thedb_lock);
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        if (thedb->dbs[ii]->dbnum == num) {
-            p_db = thedb->dbs[ii];
+    Pthread_rwlock_rdlock(&thedb->cat.lk);
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        if (cat->dbs[ii]->dbnum == num) {
+            p_db = cat->dbs[ii];
             break;
         }
     }
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return p_db;
 }
 
 static inline dbtable *_db_hash_find(const char *p_name)
 {
+    struct catalog *cat = get_catalog();
     dbtable *tbl;
-    tbl = hash_find_readonly(thedb->db_hash, &p_name);
+    tbl = hash_find_readonly(cat->db_hash, &p_name);
     if (!tbl)
-        tbl = hash_find_readonly(thedb->sqlalias_hash, &p_name);
+        tbl = hash_find_readonly(cat->sqlalias_hash, &p_name);
     return tbl;
 }
 
 static inline void _db_hash_add(dbtable *tbl)
 {
-    hash_add(thedb->db_hash, tbl);
+    struct catalog *cat = get_catalog();
+    hash_add(cat->db_hash, tbl);
     if (tbl->sqlaliasname)
-        hash_add(thedb->sqlalias_hash, tbl);
+        hash_add(cat->sqlalias_hash, tbl);
 }
 
 static inline void _db_hash_del(dbtable *tbl)
 {
-    hash_del(thedb->db_hash, tbl);
+    struct catalog *cat = get_catalog();
+    hash_del(cat->db_hash, tbl);
 
     if (tbl->sqlaliasname)
-        hash_del(thedb->sqlalias_hash, tbl);
+        hash_del(cat->sqlalias_hash, tbl);
 }
 
-/* get the index offset of table tablename in thedb->dbs array
+/* get the index offset of table tablename in the catalog's dbs array
  * notice that since the caller does not hold the lock, accessing
- * thedb->dbs[idx] can result in undefined behavior if that table
+ * the catalog's dbs[idx] can result in undefined behavior if that table
  * is dropped and idx would point to a different table or worse
  */
 int get_dbtable_idx_by_name(const char *tablename)
 {
     struct dbtable *table = get_dbtable_by_name(tablename);
     return table ? table->dbs_idx : -1;
+}
+
+struct catalog *get_catalog(void)
+{
+    return &thedb->cat;
 }
 
 dbtable *get_dbtable_by_name(const char *p_name)
@@ -933,9 +941,9 @@ dbtable *get_live_dbtable_by_name(const char *p_name)
 {
     dbtable *p_db = NULL;
 
-    Pthread_rwlock_rdlock(&thedb_lock);
+    Pthread_rwlock_rdlock(&thedb->cat.lk);
     p_db = _db_hash_find(p_name);
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     if (!p_db && !strcmp(p_name, COMDB2_STATIC_TABLE))
         p_db = &thedb->static_table;
 
@@ -944,7 +952,8 @@ dbtable *get_live_dbtable_by_name(const char *p_name)
 
 dbtable *getqueuebyname(const char *name)
 {
-    return hash_find_readonly(thedb->qdb_hash, &name);
+    struct catalog *cat = get_catalog();
+    return hash_find_readonly(cat->qdb_hash, &name);
 }
 
 int get_max_reclen(struct dbenv *dbenv)
@@ -1018,8 +1027,8 @@ void showdbenv(struct dbenv *dbenv)
     int ii, jj;
     dbtable *usedb;
     logmsg(LOGMSG_USER, "-----\n");
-    for (jj = 0; jj < dbenv->num_dbs; jj++) {
-        usedb = dbenv->dbs[jj]; /*de-stink*/
+    for (jj = 0; jj < dbenv->cat.num_dbs; jj++) {
+        usedb = dbenv->cat.dbs[jj]; /*de-stink*/
         logmsg(LOGMSG_USER,
                "table '%s' comdbg compat dbnum %d\n   dir '%s' lrlfile '%s' "
                "nconns %zu  nrevconns %zu\n",
@@ -1572,14 +1581,14 @@ void clean_exit_sigwrap(int signum) {
 
 static void free_dbtables(struct dbenv *dbenv)
 {
-    for (int i = dbenv->num_dbs - 1; i >= 0; i--) {
-        dbtable *tbl = dbenv->dbs[i];
+    for (int i = dbenv->cat.num_dbs - 1; i >= 0; i--) {
+        dbtable *tbl = dbenv->cat.dbs[i];
         delete_schema(tbl->tablename); // tags hash
         rem_dbtable_from_thedb_dbs(tbl);
         bdb_cleanup_fld_hints(tbl->handle);
         freedb(tbl);
     }
-    free(dbenv->dbs);
+    free(dbenv->cat.dbs);
 }
 
 void free_view_hash(hash_t *view_hash)
@@ -1603,6 +1612,7 @@ void free_view_hash(hash_t *view_hash)
  */
 static void finish_clean()
 {
+    struct catalog *cat = get_catalog();
     int rc = backend_close(thedb);
     if (rc != 0) {
         logmsg(LOGMSG_ERROR, "error backend_close() rc %d\n", rc);
@@ -1624,21 +1634,21 @@ static void finish_clean()
 
     free_dbtables(thedb);
 
-    if (thedb->sqlalias_hash) {
-        hash_clear(thedb->sqlalias_hash);
-        hash_free(thedb->sqlalias_hash);
-        thedb->sqlalias_hash = NULL;
+    if (cat->sqlalias_hash) {
+        hash_clear(cat->sqlalias_hash);
+        hash_free(cat->sqlalias_hash);
+        cat->sqlalias_hash = NULL;
     }
 
-    if (thedb->db_hash) {
-        hash_clear(thedb->db_hash);
-        hash_free(thedb->db_hash);
-        thedb->db_hash = NULL;
+    if (cat->db_hash) {
+        hash_clear(cat->db_hash);
+        hash_free(cat->db_hash);
+        cat->db_hash = NULL;
     }
 
-    if (thedb->view_hash) {
-        free_view_hash(thedb->view_hash);
-        thedb->view_hash = NULL;
+    if (cat->view_hash) {
+        free_view_hash(cat->view_hash);
+        cat->view_hash = NULL;
     }
     free(thedb->envname);
 
@@ -1733,6 +1743,7 @@ static void begin_clean_exit(void)
  */
 void clean_exit(void)
 {
+    struct catalog *cat = get_catalog();
     report_fastseed_users(LOGMSG_ERROR);
 
     if(gbl_perform_full_clean_exit) {
@@ -1818,21 +1829,21 @@ void clean_exit(void)
 
     free_dbtables(thedb);
 
-    if (thedb->sqlalias_hash) {
-        hash_clear(thedb->sqlalias_hash);
-        hash_free(thedb->sqlalias_hash);
-        thedb->sqlalias_hash = NULL;
+    if (cat->sqlalias_hash) {
+        hash_clear(cat->sqlalias_hash);
+        hash_free(cat->sqlalias_hash);
+        cat->sqlalias_hash = NULL;
     }
 
-    if (thedb->db_hash) {
-        hash_clear(thedb->db_hash);
-        hash_free(thedb->db_hash);
-        thedb->db_hash = NULL;
+    if (cat->db_hash) {
+        hash_clear(cat->db_hash);
+        hash_free(cat->db_hash);
+        cat->db_hash = NULL;
     }
 
-    if (thedb->view_hash) {
-        free_view_hash(thedb->view_hash);
-        thedb->view_hash = NULL;
+    if (cat->view_hash) {
+        free_view_hash(cat->view_hash);
+        cat->view_hash = NULL;
     }
 
     cleanup_interned_strings();
@@ -2057,11 +2068,12 @@ int add_reverse_constraint(struct dbtable *db, constraint_t *cnstrt)
  * matches by pointer so a live table with the same name keeps its entries */
 void unlink_reverse_constraints(struct dbtable *db)
 {
+    struct catalog *cat = get_catalog();
     if (!thedb || !db->constraints)
         return;
     constraint_t *beg = db->constraints, *end = db->constraints + db->n_constraints;
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        struct dbtable *rdb = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        struct dbtable *rdb = cat->dbs[i];
         Pthread_mutex_lock(rdb->rev_constraints_lk);
         for (int j = 0; j < rdb->n_rev_constraints; j++) {
             constraint_t *ct = rdb->rev_constraints[j];
@@ -2132,19 +2144,19 @@ char **afuncs = NULL;
     do {                                                                       \
         int bdberr = 0;                                                        \
         int rc = bdb_llmeta_get_lua_##pfx##funcs(                              \
-            &thedb->lua_##pfx##funcs, &bdberr);                                \
+            &get_catalog()->lua_##pfx##funcs, &bdberr);                                \
         if (rc) {                                                              \
             logmsg(LOGMSG_ERROR, "bdb_llmeta_get_lua_" #pfx "funcs bdberr:%d\n",\
                     bdberr);                                                   \
         }                                                                      \
         logmsg(LOGMSG_INFO, "loaded num_lua_" #pfx "funcs:%d\n",               \
-               listc_size(&thedb->lua_##pfx##funcs));                          \
+               listc_size(&get_catalog()->lua_##pfx##funcs));                          \
         return rc;                                                             \
     } while (0)
 
 #define get_funcs(funcs, pfx)                                                  \
     do {                                                                       \
-        *funcs = *(listc_t*)&thedb->lua_##pfx##funcs;                          \
+        *funcs = *(listc_t*)&get_catalog()->lua_##pfx##funcs;                          \
     } while (0)
 
 #define find_lua_func(name, pfx)                                               \
@@ -2152,7 +2164,7 @@ char **afuncs = NULL;
         rdlock_schema_lk();                                                    \
         struct lua_func_t * func;                                              \
         int found = 0;                                                         \
-        LISTC_FOR_EACH(&thedb->lua_##pfx##funcs, func, lnk)                    \
+        LISTC_FOR_EACH(&get_catalog()->lua_##pfx##funcs, func, lnk)                    \
             if (strcmp(func->name, name) == 0)                                 \
                 found = 1;                                                     \
         unlock_schema_lk();                                                    \
@@ -2180,12 +2192,13 @@ void get_afuncs(listc_t * funcs)
 
 int lua_sfunc_used(const char *func, char**tbl)
 {
+    struct catalog *cat = get_catalog();
     rdlock_schema_lk();
     struct dbtable *db = 0;
     int used = 0;
-    struct dbtable **dbs = thedb->dbs;
+    struct dbtable **dbs = cat->dbs;
 
-    for (int i = 0; i < thedb->num_dbs && used != 1; ++i) {
+    for (int i = 0; i < cat->num_dbs && used != 1; ++i) {
         db = dbs[i];
         if (!is_sqlite_stat(db->tablename) && db->ix_func) {
             for (int j = 0; j < db->num_lua_sfuncs; ++j) {
@@ -2208,8 +2221,8 @@ int find_lua_afunc(const char *name) { find_lua_func(name, a); }
  * its files and the meta table are open */
 static int load_table_versions(struct dbenv *dbenv, tran_type *tran)
 {
-    for (int i = 0; i < dbenv->num_dbs; i++) {
-        if (catalog_load_table_versions(tran, dbenv->dbs[i], !gbl_create_mode)) {
+    for (int i = 0; i < dbenv->cat.num_dbs; i++) {
+        if (catalog_load_table_versions(tran, dbenv->cat.dbs[i], !gbl_create_mode)) {
             logmsg(LOGMSG_ERROR, "Loading schema for some tables failed\n");
             return -1;
         }
@@ -2232,15 +2245,15 @@ static int llmeta_load_queue(struct dbenv *dbenv, char *qname)
         return -1;
     }
 
-    dbenv->qdbs = realloc(dbenv->qdbs, (dbenv->num_qdbs + 1) * sizeof(dbtable *));
-    if (dbenv->qdbs == NULL) {
+    dbenv->cat.qdbs = realloc(dbenv->cat.qdbs, (dbenv->cat.num_qdbs + 1) * sizeof(dbtable *));
+    if (dbenv->cat.qdbs == NULL) {
         logmsg(LOGMSG_ERROR, "can't allocate memory for queue list\n");
         return -1;
     }
-    dbenv->qdbs[dbenv->num_qdbs++] = tbl;
+    dbenv->cat.qdbs[dbenv->cat.num_qdbs++] = tbl;
 
     /* Add the queue to the hash */
-    hash_add(dbenv->qdb_hash, tbl);
+    hash_add(dbenv->cat.qdb_hash, tbl);
 
     rc = bdb_llmeta_get_queue(NULL, qname, &config, &ndests, &dests, &bdberr);
     if (rc) {
@@ -2299,12 +2312,12 @@ static int llmeta_reload_queues(struct dbenv *dbenv)
         return -1;
     }
 
-    for (int i = dbenv->num_qdbs - 1; i >= 0 && rc == 0; i--) {
+    for (int i = dbenv->cat.num_qdbs - 1; i >= 0 && rc == 0; i--) {
         int found = 0;
         for (int j = 0; j < fnd_queues && !found; j++)
-            found = (strcasecmp(dbenv->qdbs[i]->tablename, qnames[j]) == 0);
+            found = (strcasecmp(dbenv->cat.qdbs[i]->tablename, qnames[j]) == 0);
         if (!found) {
-            char *name = strdup(dbenv->qdbs[i]->tablename);
+            char *name = strdup(dbenv->cat.qdbs[i]->tablename);
             rc = perform_trigger_update_replicant(NULL, name, llmeta_queue_drop);
             free(name);
         }
@@ -2388,8 +2401,8 @@ int llmeta_load_views(struct dbenv *dbenv, void *tran)
     hash_t *view_hash = llmeta_read_views(tran);
     if (view_hash == NULL)
         return 1;
-    free_view_hash(dbenv->view_hash);
-    dbenv->view_hash = view_hash;
+    free_view_hash(dbenv->cat.view_hash);
+    dbenv->cat.view_hash = view_hash;
     return 0;
 }
 
@@ -2443,33 +2456,33 @@ static int llmeta_load_tables(struct dbenv *dbenv, void *tran, char **timepart_s
     }
 
     /* make room for dbs */
-    dbenv->dbs = realloc(dbenv->dbs, cat.ntables * sizeof(dbtable *));
-    bzero(dbenv->dbs, cat.ntables * sizeof(dbtable *));
+    dbenv->cat.dbs = realloc(dbenv->cat.dbs, cat.ntables * sizeof(dbtable *));
+    bzero(dbenv->cat.dbs, cat.ntables * sizeof(dbtable *));
     for (int i = 0; i < cat.ntables; i++) {
         dbtable *tbl = cat.tables[i].db;
         cat.tables[i].db = NULL;
         tbl->dbs_idx = i;
-        dbenv->dbs[i] = tbl;
+        dbenv->cat.dbs[i] = tbl;
         _db_hash_add(tbl);
     }
     /* we have to do this after all the meta table lookups so that the hack in
      * get_meta_int works */
-    dbenv->num_dbs = cat.ntables;
+    dbenv->cat.num_dbs = cat.ntables;
 
-    free_view_hash(dbenv->view_hash);
-    dbenv->view_hash = cat.view_hash;
+    free_view_hash(dbenv->cat.view_hash);
+    dbenv->cat.view_hash = cat.view_hash;
     cat.view_hash = NULL;
 
     /* the lua sql functions, in llmeta order */
     struct lua_func_t *func;
-    lua_func_list_free(&dbenv->lua_sfuncs);
+    lua_func_list_free(&dbenv->cat.lua_sfuncs);
     while ((func = listc_rtl(&cat.lua_sfuncs)) != NULL)
-        listc_abl(&dbenv->lua_sfuncs, func);
-    lua_func_list_free(&dbenv->lua_afuncs);
+        listc_abl(&dbenv->cat.lua_sfuncs, func);
+    lua_func_list_free(&dbenv->cat.lua_afuncs);
     while ((func = listc_rtl(&cat.lua_afuncs)) != NULL)
-        listc_abl(&dbenv->lua_afuncs, func);
-    logmsg(LOGMSG_INFO, "loaded num_lua_sfuncs:%d num_lua_afuncs:%d\n", listc_size(&dbenv->lua_sfuncs),
-           listc_size(&dbenv->lua_afuncs));
+        listc_abl(&dbenv->cat.lua_afuncs, func);
+    logmsg(LOGMSG_INFO, "loaded num_lua_sfuncs:%d num_lua_afuncs:%d\n", listc_size(&dbenv->cat.lua_sfuncs),
+           listc_size(&dbenv->cat.lua_afuncs));
 
     *timepart_str = cat.timepart_str;
     cat.timepart_str = NULL;
@@ -2484,11 +2497,12 @@ done:
 /* timepart_str: what llmeta_load_tables() returned */
 int llmeta_load_timepart(struct dbenv *dbenv, const char *timepart_str)
 {
+    struct catalog *syscat = get_catalog();
     /* We need to do this before resuming schema change, if any */
     logmsg(LOGMSG_INFO, "Reloading time partitions\n");
-    dbenv->timepart_views = timepart_views_init(dbenv, timepart_str);
+    dbenv->cat.timepart_views = timepart_views_init(dbenv, timepart_str);
 
-    return thedb->timepart_views ? 0 : -1;
+    return syscat->timepart_views ? 0 : -1;
 }
 
 /* replace the table names and dbnums saved in the low level meta table with the
@@ -2499,13 +2513,13 @@ int llmeta_set_tables(tran_type *tran, struct dbenv *dbenv)
     char *tblnames[MAX_NUM_TABLES];
 
     /* gather all the table names and tbl numbers */
-    for (i = 0; i < dbenv->num_dbs; ++i) {
-        tblnames[i] = dbenv->dbs[i]->tablename;
-        dbnums[i] = dbenv->dbs[i]->dbnum;
+    for (i = 0; i < dbenv->cat.num_dbs; ++i) {
+        tblnames[i] = dbenv->cat.dbs[i]->tablename;
+        dbnums[i] = dbenv->cat.dbs[i]->dbnum;
     }
 
     /* put the values in the low level meta table */
-    if (bdb_llmeta_set_tables(tran, tblnames, dbnums, dbenv->num_dbs,
+    if (bdb_llmeta_set_tables(tran, tblnames, dbnums, dbenv->cat.num_dbs,
                               &bdberr) ||
         bdberr != BDBERR_NOERROR) {
         logmsg(LOGMSG_ERROR, "couldn't set tables in low level meta table\n");
@@ -2580,36 +2594,36 @@ int llmeta_dump_mapping_tran(void *tran, struct dbenv *dbenv)
     rc = 0;
 
     /* print out the versions of each table's files */
-    for (i = 0; i < dbenv->num_dbs; ++i) {
+    for (i = 0; i < dbenv->cat.num_dbs; ++i) {
         int j, bdberr;
         unsigned long long version_num;
 
         /* print the main data file's version number */
-        if (bdb_get_file_version_data(dbenv->dbs[i]->handle, tran, 0 /*dtanum*/,
+        if (bdb_get_file_version_data(dbenv->cat.dbs[i]->handle, tran, 0 /*dtanum*/,
                                       &version_num, &bdberr) ||
             bdberr != BDBERR_NOERROR) {
             logmsg(LOGMSG_ERROR, "llmeta_dump_mapping: failed to fetch version "
                                  "number for %s's main data files\n",
-                   dbenv->dbs[i]->tablename);
+                   dbenv->cat.dbs[i]->tablename);
             rc = -1;
             goto done;
         }
 
         cdb2buf_printf(sbfile,
                     "table %s %d\n\tdata files: %016" PRIx64 "\n\tblob files\n",
-                    dbenv->dbs[i]->tablename, dbenv->dbs[i]->lrl,
+                    dbenv->cat.dbs[i]->tablename, dbenv->cat.dbs[i]->lrl,
                     flibc_htonll(version_num));
 
         /* print the indicies' version numbers */
-        for (j = 1; j <= dbenv->dbs[i]->numblobs; ++j) {
-            if (bdb_get_file_version_data(dbenv->dbs[i]->handle, tran,
+        for (j = 1; j <= dbenv->cat.dbs[i]->numblobs; ++j) {
+            if (bdb_get_file_version_data(dbenv->cat.dbs[i]->handle, tran,
                                           j /*dtanum*/, &version_num,
                                           &bdberr) ||
                 bdberr != BDBERR_NOERROR) {
                 logmsg(LOGMSG_ERROR,
                        "llmeta_dump_mapping: failed to fetch version "
                        "number for %s's blob num %d's files\n",
-                       dbenv->dbs[i]->tablename, j);
+                       dbenv->cat.dbs[i]->tablename, j);
                 rc = -1;
                 goto done;
             }
@@ -2620,15 +2634,15 @@ int llmeta_dump_mapping_tran(void *tran, struct dbenv *dbenv)
 
         /* print the indicies' version numbers */
         cdb2buf_printf(sbfile, "\tindex files\n");
-        for (j = 0; j < dbenv->dbs[i]->nix; ++j) {
-            if (bdb_get_file_version_index(dbenv->dbs[i]->handle, tran,
+        for (j = 0; j < dbenv->cat.dbs[i]->nix; ++j) {
+            if (bdb_get_file_version_index(dbenv->cat.dbs[i]->handle, tran,
                                            j /*dtanum*/, &version_num,
                                            &bdberr) ||
                 bdberr != BDBERR_NOERROR) {
                 logmsg(LOGMSG_ERROR,
                        "llmeta_dump_mapping: failed to fetch version "
                        "number for %s's index num %d\n",
-                       dbenv->dbs[i]->tablename, j);
+                       dbenv->cat.dbs[i]->tablename, j);
                 rc = -1;
                 goto done;
             }
@@ -2776,15 +2790,16 @@ struct dbenv *newdbenv(char *dbname, char *lrlname)
 
     Pthread_mutex_init(&dbenv->incoherent_lk, NULL);
 
-    listc_init(&dbenv->lua_sfuncs, offsetof(struct lua_func_t, lnk));
-    listc_init(&dbenv->lua_afuncs, offsetof(struct lua_func_t, lnk));
+    listc_init(&dbenv->cat.lua_sfuncs, offsetof(struct lua_func_t, lnk));
+    listc_init(&dbenv->cat.lua_afuncs, offsetof(struct lua_func_t, lnk));
 
     /* Initialize the table/queue hashes. */
-    dbenv->db_hash = hash_init_strcaseptr(offsetof(dbtable, tablename));
-    dbenv->sqlalias_hash =
+    Pthread_rwlock_init(&dbenv->cat.lk, NULL);
+    dbenv->cat.db_hash = hash_init_strcaseptr(offsetof(dbtable, tablename));
+    dbenv->cat.sqlalias_hash =
         hash_init_strcaseptr(offsetof(dbtable, sqlaliasname));
-    dbenv->qdb_hash = hash_init_strcaseptr(offsetof(dbtable, tablename));
-    dbenv->view_hash = hash_init_strcaseptr(offsetof(struct dbview, view_name));
+    dbenv->cat.qdb_hash = hash_init_strcaseptr(offsetof(dbtable, tablename));
+    dbenv->cat.view_hash = hash_init_strcaseptr(offsetof(struct dbview, view_name));
 
     /* Register all db tunables. */
     if ((register_db_tunables(dbenv))) {
@@ -2943,13 +2958,13 @@ static int db_finalize_and_sanity_checks(struct dbenv *dbenv)
 {
     int have_bad_schema = 0, ii, jj;
 
-    for (ii = 0; ii < dbenv->num_dbs; ii++) {
-        struct dbtable * db = dbenv->dbs[ii];
+    for (ii = 0; ii < dbenv->cat.num_dbs; ii++) {
+        struct dbtable * db = dbenv->cat.dbs[ii];
 
-        for (jj = 0; jj < dbenv->num_dbs; jj++) {
+        for (jj = 0; jj < dbenv->cat.num_dbs; jj++) {
             if (jj != ii) {
                 if (strcasecmp(db->tablename,
-                               dbenv->dbs[jj]->tablename) == 0) {
+                               dbenv->cat.dbs[jj]->tablename) == 0) {
                     have_bad_schema = 1;
                     logmsg(LOGMSG_FATAL,
                            "Two tables have identical names (%s) tblnums %d "
@@ -3005,19 +3020,20 @@ static int db_finalize_and_sanity_checks(struct dbenv *dbenv)
 
 static int dump_queuedbs(char *dir)
 {
+    struct catalog *cat = get_catalog();
     for (int i = 0;
-         i < thedb->num_qdbs && thedb->qdbs[i]->dbtype == DBTYPE_QUEUEDB; ++i) {
+         i < cat->num_qdbs && cat->qdbs[i]->dbtype == DBTYPE_QUEUEDB; ++i) {
         char *config;
         int ndests;
         char **dests;
         int bdberr;
-        char *name = thedb->qdbs[i]->tablename;
+        char *name = cat->qdbs[i]->tablename;
         int rc;
         rc =
             bdb_llmeta_get_queue(NULL, name, &config, &ndests, &dests, &bdberr);
         if (rc) {
             logmsg(LOGMSG_ERROR, "Can't get data for %s: bdberr %d\n",
-                   thedb->qdbs[i]->tablename, bdberr);
+                   cat->qdbs[i]->tablename, bdberr);
             return -1;
         }
         char path[PATH_MAX];
@@ -3028,14 +3044,14 @@ static int dump_queuedbs(char *dir)
                     strerror(errno));
             return -1;
         }
-        fprintf(f, "%s\n%d\n", thedb->qdbs[i]->tablename, ndests);
+        fprintf(f, "%s\n%d\n", cat->qdbs[i]->tablename, ndests);
         for (int j = 0; j < ndests; ++j) {
             fprintf(f, "%s\n", dests[j]);
         }
         fprintf(f, "%s", config);
         fclose(f);
         logmsg(LOGMSG_INFO, "%s wrote file:%s for queuedb:%s\n", __func__, path,
-               thedb->qdbs[i]->tablename);
+               cat->qdbs[i]->tablename);
         free(config);
         for (int j = 0; j < ndests; ++j)
             free(dests[j]);
@@ -3069,6 +3085,7 @@ static int dump_timepartitions(const char *dir, const char *dbname,
 
 int repopulate_lrl(const char *p_lrl_fname_out)
 {
+    struct catalog *cat = get_catalog();
     /* can't put this on stack, it will overflow appsock thread */
     struct {
         char lrl_fname_out_dir[256];
@@ -3111,33 +3128,33 @@ int repopulate_lrl(const char *p_lrl_fname_out)
     p_data->lrl_fname_out_dir[p_data->lrl_fname_out_dir_len] = '\0';
 
     /* collect all of the table's info */
-    for (i = 0; i < thedb->num_dbs; ++i) {
+    for (i = 0; i < cat->num_dbs; ++i) {
         /* come up with the csc2's fname in the out lrl's dir */
-        if (get_csc2_fname(thedb->dbs[i], p_data->lrl_fname_out_dir,
+        if (get_csc2_fname(cat->dbs[i], p_data->lrl_fname_out_dir,
                            p_data->csc2_paths[i],
                            sizeof(p_data->csc2_paths[i]))) {
             logmsg(LOGMSG_ERROR, "%s: get_csc2_fname failed for: %s\n",
-                   __func__, thedb->dbs[i]->tablename);
+                   __func__, cat->dbs[i]->tablename);
 
             free(p_data);
             return -1;
         }
 
         /* dump the csc2 */
-        if (dump_table_csc2_to_disk_fname(thedb->dbs[i],
+        if (dump_table_csc2_to_disk_fname(cat->dbs[i],
                                           p_data->csc2_paths[i])) {
             logmsg(LOGMSG_ERROR,
                    "%s: dump_table_csc2_to_disk_fname failed for: "
                    "%s\n",
-                   __func__, thedb->dbs[i]->tablename);
+                   __func__, cat->dbs[i]->tablename);
 
             free(p_data);
             return -1;
         }
 
-        p_data->p_table_names[i] = thedb->dbs[i]->tablename;
+        p_data->p_table_names[i] = cat->dbs[i]->tablename;
         p_data->p_csc2_paths[i] = p_data->csc2_paths[i];
-        p_data->table_nums[i] = thedb->dbs[i]->dbnum;
+        p_data->table_nums[i] = cat->dbs[i]->dbnum;
     }
 
     char file[1024];
@@ -3167,7 +3184,7 @@ int repopulate_lrl(const char *p_lrl_fname_out)
 
     /* write out the lrl */
     if (rewrite_lrl_un_llmeta(getresourcepath("lrl"), p_lrl_fname_out, p_data->p_table_names, p_data->p_csc2_paths,
-                              p_data->table_nums, thedb->num_dbs, p_data->lrl_fname_out_dir, has_sp, has_user_vers_sp,
+                              p_data->table_nums, cat->num_dbs, p_data->lrl_fname_out_dir, has_sp, has_user_vers_sp,
                               has_tp)) {
         logmsg(LOGMSG_ERROR, "%s: rewrite_lrl_un_llmeta failed\n", __func__);
 
@@ -3533,11 +3550,11 @@ static int init_sqlite_tables(struct dbenv *dbenv)
         /* Add table to the hash. */
         _db_hash_add(tbl);
 
-        /* Add table to thedb->dbs */
-        dbenv->dbs =
-            realloc(dbenv->dbs, (dbenv->num_dbs + 1) * sizeof(dbtable *));
-        tbl->dbs_idx = dbenv->num_dbs;
-        dbenv->dbs[dbenv->num_dbs++] = tbl;
+        /* Add table to the catalog's dbs */
+        dbenv->cat.dbs =
+            realloc(dbenv->cat.dbs, (dbenv->cat.num_dbs + 1) * sizeof(dbtable *));
+        tbl->dbs_idx = dbenv->cat.num_dbs;
+        dbenv->cat.dbs[dbenv->cat.num_dbs++] = tbl;
     }
     return 0;
 }
@@ -3763,6 +3780,7 @@ err:
 
 static int init(int argc, char **argv)
 {
+    struct catalog *cat = NULL; /* once thedb is made */
     char *dbname, *lrlname = NULL, ctmp[64];
     static int noabort = 0;
     int cacheszkb = 0, ii;
@@ -3970,6 +3988,7 @@ static int init(int argc, char **argv)
     thedb = newdbenv(dbname, lrlname);
     if (thedb == 0)
         return -1;
+    cat = get_catalog();
 
     if (gbl_import_mode) {
         gbl_exit = 1;
@@ -4272,7 +4291,7 @@ static int init(int argc, char **argv)
         if (!gbl_legacy_defaults)
             if (init_sqlite_tables(thedb))
                 return -1;
-    } else if (thedb->num_dbs != 0) {
+    } else if (cat->num_dbs != 0) {
         /* if we are using low level meta table and this isn't the create
          * pass, we shouldn't see any table definitions in the lrl. they
          * should have been removed during initialization */
@@ -4968,8 +4987,8 @@ void *statthd(void *p)
 
             rdlock_schema_lk();
 
-            for (ii = 0; ii < dbenv->num_dbs; ++ii) {
-                dbtable *tbl = dbenv->dbs[ii];
+            for (ii = 0; ii < dbenv->cat.num_dbs; ++ii) {
+                dbtable *tbl = dbenv->cat.dbs[ii];
                 int hdr = 0;
 
                 for (jj = 0; jj <= MAXTYPCNT; jj++) {
@@ -5673,12 +5692,13 @@ static void getmyid(void)
 
 void create_marker_file() 
 {
+    struct catalog *cat = get_catalog();
     char *marker_file;
     int tmpfd;
-    for (int ii = 0; ii < thedb->num_dbs; ii++) {
-        if (thedb->dbs[ii]->dbnum) {
+    for (int ii = 0; ii < cat->num_dbs; ii++) {
+        if (cat->dbs[ii]->dbnum) {
             marker_file =
-                comdb2_location("marker", "%s.trap", thedb->dbs[ii]->tablename);
+                comdb2_location("marker", "%s.trap", cat->dbs[ii]->tablename);
             tmpfd = creat(marker_file, 0666);
             free(marker_file);
             if (tmpfd != -1)
@@ -6038,8 +6058,9 @@ int main(int argc, char **argv)
     thrman_wait_type_exit(THRTYPE_CLEANEXIT);
     finish_clean();
 
-    for (int ii = 0; ii < thedb->num_dbs; ii++) {
-        struct dbtable *db = thedb->dbs[ii];
+    struct catalog *cat = get_catalog();
+    for (int ii = 0; ii < cat->num_dbs; ii++) {
+        struct dbtable *db = cat->dbs[ii];
         free(db->handle);
     }
     free(thedb);
@@ -6051,64 +6072,68 @@ int main(int argc, char **argv)
 
 int add_dbtable_to_thedb_dbs(dbtable *table)
 {
-    Pthread_rwlock_wrlock(&thedb_lock);
+    struct catalog *cat = get_catalog();
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
 
     if (_db_hash_find(table->tablename) != 0) {
-        Pthread_rwlock_unlock(&thedb_lock);
+        Pthread_rwlock_unlock(&thedb->cat.lk);
         return -1;
     }
 
-    thedb->dbs = realloc(thedb->dbs, (thedb->num_dbs + 1) * sizeof(dbtable *));
-    table->dbs_idx = thedb->num_dbs;
-    thedb->dbs[thedb->num_dbs++] = table;
+    cat->dbs = realloc(cat->dbs, (cat->num_dbs + 1) * sizeof(dbtable *));
+    table->dbs_idx = cat->num_dbs;
+    cat->dbs[cat->num_dbs++] = table;
 
     /* Add table to the hash. */
     _db_hash_add(table);
 
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return 0;
 }
 
 void rem_dbtable_from_thedb_dbs(dbtable *table)
 {
-    Pthread_rwlock_wrlock(&thedb_lock);
+    struct catalog *cat = get_catalog();
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
     /* Remove the table from hash. */
     _db_hash_del(table);
 
-    for (int i = table->dbs_idx; i < (thedb->num_dbs - 1); i++) {
-        thedb->dbs[i] = thedb->dbs[i + 1];
-        thedb->dbs[i]->dbs_idx = i;
+    for (int i = table->dbs_idx; i < (cat->num_dbs - 1); i++) {
+        cat->dbs[i] = cat->dbs[i + 1];
+        cat->dbs[i]->dbs_idx = i;
     }
 
-    thedb->num_dbs -= 1;
-    thedb->dbs[thedb->num_dbs] = NULL;
-    Pthread_rwlock_unlock(&thedb_lock);
+    cat->num_dbs -= 1;
+    cat->dbs[cat->num_dbs] = NULL;
+    Pthread_rwlock_unlock(&thedb->cat.lk);
 }
 
 static void add_sqlalias_db(dbtable *tbl, char *newname)
 {
+    struct catalog *cat = get_catalog();
     char *name;
 
-    Pthread_rwlock_wrlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
     name = tbl->sqlaliasname;
     tbl->sqlaliasname = newname;
-    hash_add(thedb->sqlalias_hash, tbl);
-    Pthread_rwlock_unlock(&thedb_lock);
+    hash_add(cat->sqlalias_hash, tbl);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
 
     free(name);
 }
 
 static void delete_sqlalias_db(dbtable *tbl)
 {
+    struct catalog *cat = get_catalog();
     char *name;
 
-    Pthread_rwlock_wrlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
     name = tbl->sqlaliasname;
     if (name) {
-        hash_del(thedb->sqlalias_hash, tbl);
+        hash_del(cat->sqlalias_hash, tbl);
         tbl->sqlaliasname = NULL;
     }
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
 
     free(name);
 }
@@ -6132,7 +6157,7 @@ int rename_db(dbtable *db, const char *newname)
     if (!tag_name || !bdb_name)
         return -1;
 
-    Pthread_rwlock_wrlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
 
     /* tags */
     rename_schema(db->tablename, tag_name);
@@ -6145,7 +6170,7 @@ int rename_db(dbtable *db, const char *newname)
     db->tablename = (char *)newname;
     _db_hash_add(db);
 
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return 0;
 }
 
@@ -6157,91 +6182,96 @@ int rename_db(dbtable *db, const char *newname)
  */
 void re_add_dbtable_to_thedb_dbs(dbtable *table)
 {
+    struct catalog *cat = get_catalog();
     int move = 0;
     int idx = table->dbs_idx;
-    Pthread_rwlock_wrlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
 
-    if (idx < 0 || idx >= thedb->num_dbs ||
-        strcasecmp(thedb->dbs[idx]->tablename, table->tablename) != 0) {
-        thedb->dbs =
-            realloc(thedb->dbs, (thedb->num_dbs + 1) * sizeof(dbtable *));
-        if (idx < 0 || idx >= thedb->num_dbs) idx = thedb->num_dbs;
-        thedb->num_dbs++;
+    if (idx < 0 || idx >= cat->num_dbs ||
+        strcasecmp(cat->dbs[idx]->tablename, table->tablename) != 0) {
+        cat->dbs =
+            realloc(cat->dbs, (cat->num_dbs + 1) * sizeof(dbtable *));
+        if (idx < 0 || idx >= cat->num_dbs) idx = cat->num_dbs;
+        cat->num_dbs++;
         move = 1;
     }
 
-    for (int i = (thedb->num_dbs - 1); i > idx && move; i--) {
-        thedb->dbs[i] = thedb->dbs[i - 1];
-        thedb->dbs[i]->dbs_idx = i;
+    for (int i = (cat->num_dbs - 1); i > idx && move; i--) {
+        cat->dbs[i] = cat->dbs[i - 1];
+        cat->dbs[i]->dbs_idx = i;
     }
 
-    if (!move) table->dbnum = thedb->dbs[idx]->dbnum;
+    if (!move) table->dbnum = cat->dbs[idx]->dbnum;
 
-    thedb->dbs[idx] = table;
+    cat->dbs[idx] = table;
 
     /* Add table to the hash. */
     if (move == 1) {
         _db_hash_add(table);
     }
 
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
 }
 
 struct dbview *get_view_by_name(const char *view_name)
 {
+    struct catalog *cat = get_catalog();
     struct dbview *view;
 
     /* a snapshot that crossed a schema change sees the views as they were */
     if (snap_catalog_find_view(view_name, &view))
         return view;
 
-    Pthread_rwlock_wrlock(&thedb_lock);
-    view = hash_find_readonly(thedb->view_hash, &view_name);
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
+    view = hash_find_readonly(cat->view_hash, &view_name);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return view;
 }
 
 int count_views()
 {
+    struct catalog *cat = get_catalog();
     int count = 0;
-    Pthread_rwlock_wrlock(&thedb_lock);
-    count = hash_get_num_entries(thedb->view_hash);
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
+    count = hash_get_num_entries(cat->view_hash);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return count;
 }
 
 int add_view(struct dbview *view)
 {
-    Pthread_rwlock_wrlock(&thedb_lock);
+    struct catalog *cat = get_catalog();
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
 
-    if (hash_find_readonly(thedb->view_hash, &view->view_name) != 0) {
-        Pthread_rwlock_unlock(&thedb_lock);
+    if (hash_find_readonly(cat->view_hash, &view->view_name) != 0) {
+        Pthread_rwlock_unlock(&thedb->cat.lk);
         return -1;
     }
 
     /* Add view to the hash. */
-    hash_add(thedb->view_hash, view);
+    hash_add(cat->view_hash, view);
 
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
     return 0;
 }
 
 void delete_view(char *view_name)
 {
+    struct catalog *cat = get_catalog();
     struct dbview *view;
-    Pthread_rwlock_wrlock(&thedb_lock);
+    Pthread_rwlock_wrlock(&thedb->cat.lk);
 
-    view = hash_find_readonly(thedb->view_hash, &view_name);
+    view = hash_find_readonly(cat->view_hash, &view_name);
     if (view) {
         /* Remove the view from hash. */
-        hash_del(thedb->view_hash, view);
+        hash_del(cat->view_hash, view);
 
         free(view->view_name);
         free(view->view_def);
         free(view);
     }
 
-    Pthread_rwlock_unlock(&thedb_lock);
+    Pthread_rwlock_unlock(&thedb->cat.lk);
 }
 
 void epoch2a(int epoch, char *buf, size_t buflen)
@@ -6266,28 +6296,29 @@ int gbl_reproduce_sequence_corruption = 0;
 /* store our schemas in meta */
 static int put_all_csc2()
 {
+    struct catalog *cat = get_catalog();
     int ii;
-    for (ii = 0; ii < thedb->num_dbs; ii++) {
-        if (thedb->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
+    for (ii = 0; ii < cat->num_dbs; ii++) {
+        if (cat->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
             int rc;
 
-            if (thedb->dbs[ii]->lrlfname)
+            if (cat->dbs[ii]->lrlfname)
                 rc = load_new_table_schema_file(
-                    thedb, thedb->dbs[ii]->tablename, thedb->dbs[ii]->lrlfname);
+                    thedb, cat->dbs[ii]->tablename, cat->dbs[ii]->lrlfname);
             else
                 rc = load_new_table_schema_tran(thedb, NULL,
-                                                thedb->dbs[ii]->tablename,
-                                                thedb->dbs[ii]->csc2_schema);
+                                                cat->dbs[ii]->tablename,
+                                                cat->dbs[ii]->csc2_schema);
             if (rc != 0) {
                 logmsg(LOGMSG_ERROR, "error storing schema for table '%s'\n",
-                       thedb->dbs[ii]->tablename);
+                       cat->dbs[ii]->tablename);
                 return -1;
             }
 
             if (gbl_reproduce_sequence_corruption) {
                 logmsg(LOGMSG_USER, "%s reproducing table sequence corruption\n", __func__);
             } else {
-                rc = init_table_sequences(NULL, NULL, thedb->dbs[ii]);
+                rc = init_table_sequences(NULL, NULL, cat->dbs[ii]);
             }
         }
     }
@@ -6297,6 +6328,7 @@ static int put_all_csc2()
 
 int check_current_schemas(void)
 {
+    struct catalog *cat = get_catalog();
     if (gbl_create_mode) {
         /* store our schemas in meta */
         if (put_all_csc2()) {
@@ -6306,11 +6338,11 @@ int check_current_schemas(void)
     } else {
         int ii;
         int schema_errors = 0;
-        for (ii = 0; ii < thedb->num_dbs; ii++) {
-            if (thedb->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
+        for (ii = 0; ii < cat->num_dbs; ii++) {
+            if (cat->dbs[ii]->dbtype == DBTYPE_TAGGED_TABLE) {
                 int rc;
-                rc = check_table_schema(thedb, thedb->dbs[ii]->tablename,
-                                        thedb->dbs[ii]->lrlfname);
+                rc = check_table_schema(thedb, cat->dbs[ii]->tablename,
+                                        cat->dbs[ii]->lrlfname);
                 if (rc != 0)
                     schema_errors++;
             }
@@ -6437,6 +6469,7 @@ int32_t comdb2_reload_schemas_gen(void)
 /* This is for online logfile truncation across a schema-change */
 int comdb2_reload_schemas(void *dbenv, void *inlsn)
 {
+    struct catalog *cat = get_catalog();
     extern int gbl_watcher_thread_ran;
     uint64_t format;
     int bdberr = 0;
@@ -6480,8 +6513,8 @@ retry_tran:
     /* Lock comdb2_queues before the queues, as sc_queues.c does: readers of the
      * queue list hold it. A Lua consumer holds only its queue's table read lock */
     rc = bdb_lock_tablename_write(thedb->bdb_env, "comdb2_queues", tran);
-    for (ii = 0; rc == 0 && ii < thedb->num_dbs + thedb->num_qdbs; ii++) {
-        db = ii < thedb->num_dbs ? thedb->dbs[ii] : thedb->qdbs[ii - thedb->num_dbs];
+    for (ii = 0; rc == 0 && ii < cat->num_dbs + cat->num_qdbs; ii++) {
+        db = ii < cat->num_dbs ? cat->dbs[ii] : cat->qdbs[ii - cat->num_dbs];
         rc = bdb_lock_table_write(db->handle, tran);
     }
     if (rc != 0) {
@@ -6509,12 +6542,12 @@ retry_tran:
     }
 
     free_dbtables(thedb);
-    thedb->dbs = NULL;
+    cat->dbs = NULL;
 
-    if (thedb->db_hash)
-        hash_clear(thedb->db_hash);
-    if (thedb->sqlalias_hash)
-        hash_clear(thedb->sqlalias_hash);
+    if (cat->db_hash)
+        hash_clear(cat->db_hash);
+    if (cat->sqlalias_hash)
+        hash_clear(cat->sqlalias_hash);
 
     if (bdb_get_global_stripe_info(tran, &stripes, &blobstripe, &bdberr) == 0 &&
         stripes > 0) {

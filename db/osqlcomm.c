@@ -7055,7 +7055,7 @@ static int _process_partitioned_table_merge(struct ireq *iq)
                  * the latter is a raw pointer into the partition view's own name
                  * string, which partition_publish() frees once the collapse
                  * finishes, leaving newdb->timepartition_name dangling on what is
-                 * about to become a live, plain table in thedb->dbs */
+                 * about to become a live, plain table in cat->dbs */
                 newdb =
                     do_add_table_newdb(first_shard->timepartition_name, sc->newcsc2, sc, iq, sc->timepartition_name);
             } else {

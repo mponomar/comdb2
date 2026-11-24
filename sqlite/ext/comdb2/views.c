@@ -51,12 +51,13 @@ static void release_views(void *data, int npoints)
 
 static int get_views(void **data, int *npoints)
 {
+    struct catalog *cat = get_catalog();
     int rc = SQLITE_OK;
     *npoints = 0;
     *data = NULL;
-    if (thedb->view_hash != NULL) {
+    if (cat->view_hash != NULL) {
         int count;
-        hash_info(thedb->view_hash, NULL, NULL, NULL, NULL, &count, NULL, NULL);
+        hash_info(cat->view_hash, NULL, NULL, NULL, NULL, &count, NULL, NULL);
         if (count > 0) {
             view_entry_t *pViews = calloc(count, sizeof(view_entry_t));
             if (pViews != NULL) {
@@ -64,13 +65,13 @@ static int get_views(void **data, int *npoints)
                 int copied = 0;
                 void *hash_cur;
                 unsigned int bkt;
-                pView = hash_first(thedb->view_hash, &hash_cur, &bkt);
+                pView = hash_first(cat->view_hash, &hash_cur, &bkt);
                 while (pView != NULL) {
                     assert(copied < count);
                     pViews[copied].name = strdup(pView->view_name);
                     pViews[copied].def = strdup(pView->view_def);
                     copied++;
-                    pView = hash_next(thedb->view_hash, &hash_cur, &bkt);
+                    pView = hash_next(cat->view_hash, &hash_cur, &bkt);
                 }
                 *data = pViews;
                 *npoints = count;

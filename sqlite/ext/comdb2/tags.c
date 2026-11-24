@@ -46,13 +46,14 @@ struct systable_tag {
 
 int get_tags_count(int columns)
 {
+    struct catalog *cat = get_catalog();
     sqlite3_int64 tableid = 0;
     int ntags;
 
     for (tableid = 0, ntags = 0;
-            comdb2_next_allowed_table(&tableid) == SQLITE_OK && tableid < thedb->num_dbs;
+            comdb2_next_allowed_table(&tableid) == SQLITE_OK && tableid < cat->num_dbs;
             ++tableid) {
-        ntags += get_table_tags_count(thedb->dbs[tableid]->tablename, columns);
+        ntags += get_table_tags_count(cat->dbs[tableid]->tablename, columns);
     }
 
     return ntags;
@@ -60,15 +61,16 @@ int get_tags_count(int columns)
 
 int get_tags_details(struct systable_tag *data, int ntags)
 {
+    struct catalog *cat = get_catalog();
     sqlite3_int64 tableid;
     int sum, rc;
     struct dbtable *table;
 
     for (tableid = 0, sum = 0;
             comdb2_next_allowed_table(&tableid) == SQLITE_OK &&
-            tableid < thedb->num_dbs && sum < ntags;
+            tableid < cat->num_dbs && sum < ntags;
             ++tableid) {
-        table = thedb->dbs[tableid];
+        table = cat->dbs[tableid];
 
         rc = get_table_tags(table->tablename, &data[sum], 0, ntags - sum);
         if (rc < 0)

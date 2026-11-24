@@ -473,13 +473,13 @@ static int build_catalog(struct sqlclntstate *clnt, struct snap_catalog *cat)
     }
 
     /* tables created after the start LSN */
-    if (b.nlive != thedb->num_dbs)
+    if (b.nlive != get_catalog()->num_dbs)
         b.changed = 1;
-    if (!same_views(cat->cat.view_hash, thedb->view_hash))
+    if (!same_views(cat->cat.view_hash, get_catalog()->view_hash))
         b.changed = 1;
     /* sqlite registers the lua sql functions of the catalog (get_sfuncs()) */
-    if (!catalog_same_lua_funcs(&cat->cat.lua_sfuncs, &thedb->lua_sfuncs) ||
-        !catalog_same_lua_funcs(&cat->cat.lua_afuncs, &thedb->lua_afuncs))
+    if (!catalog_same_lua_funcs(&cat->cat.lua_sfuncs, &get_catalog()->lua_sfuncs) ||
+        !catalog_same_lua_funcs(&cat->cat.lua_afuncs, &get_catalog()->lua_afuncs))
         b.changed = 1;
 
     if (b.changed) {

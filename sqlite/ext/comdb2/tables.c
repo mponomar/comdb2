@@ -54,6 +54,7 @@ sqlite3_module systblTablesModule = {
 
 static int collect_tables(void **pd, int *pn)
 {
+    struct catalog *cat = get_catalog();
     int ntables = 0;
     sqlite3_int64 tableid = 0;
     struct dbtable *pDb = NULL;
@@ -63,10 +64,10 @@ static int collect_tables(void **pd, int *pn)
     ntables = timepart_systable_num_tables_and_views();
     data = calloc(ntables, sizeof(char *));
     for (; comdb2_next_allowed_table(&tableid) == SQLITE_OK && tableid < ntables; ++tableid, ++nviewable) {
-        if (tableid >= thedb->num_dbs) {
-            data[nviewable] = strdup(timepart_name(tableid - thedb->num_dbs));
+        if (tableid >= cat->num_dbs) {
+            data[nviewable] = strdup(timepart_name(tableid - cat->num_dbs));
         } else {
-            pDb = thedb->dbs[tableid];
+            pDb = cat->dbs[tableid];
             data[nviewable] = strdup(pDb->sqlaliasname ? pDb->sqlaliasname : pDb->tablename);
         }
     }

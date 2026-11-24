@@ -309,11 +309,11 @@ int rewrite_lrl_remove_tables(const char *lrlname)
 
 #define print_lua_funcs(pfx)                                                   \
     do {                                                                       \
-        int num = listc_size(&thedb->lua_##pfx##funcs);                        \
+        int num = listc_size(&get_catalog()->lua_##pfx##funcs);                        \
         if (num) {                                                             \
             cdb2buf_printf(sb_out, #pfx "funcs %d", num);                         \
             struct lua_func_t * func;                                          \
-            LISTC_FOR_EACH(&thedb->lua_##pfx##funcs, func, lnk) {              \
+            LISTC_FOR_EACH(&get_catalog()->lua_##pfx##funcs, func, lnk) {              \
                 cdb2buf_printf(sb_out, " %s", func->name);                        \
             }                                                                  \
             cdb2buf_printf(sb_out, "\n");                                         \
@@ -326,6 +326,7 @@ int rewrite_lrl_un_llmeta(const char *p_lrl_fname_in, const char *p_lrl_fname_ou
                           char *p_csc2_paths[], int table_nums[], size_t num_tables, char *out_lrl_dir, int has_sp,
                           int has_user_vers_sp, int has_timepartitions)
 {
+    struct catalog *cat = get_catalog();
     unsigned i;
     int fd_out;
     int fd_in;
@@ -418,7 +419,7 @@ int rewrite_lrl_un_llmeta(const char *p_lrl_fname_in, const char *p_lrl_fname_ou
     }
 
     for (int i = 0;
-         i < thedb->num_qdbs && thedb->qdbs[i]->dbtype == DBTYPE_QUEUEDB; ++i)
+         i < cat->num_qdbs && cat->qdbs[i]->dbtype == DBTYPE_QUEUEDB; ++i)
         cdb2buf_printf(sb_out, "queuedb " REPOP_QDB_FMT "\n", out_lrl_dir,
                     thedb->envname, i);
 

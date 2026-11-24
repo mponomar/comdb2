@@ -4588,6 +4588,7 @@ void printrecord(char *buf, struct schema *sc, int len)
 
 int have_all_schemas(void)
 {
+    struct catalog *cat = get_catalog();
     int tbl, ix;
     char namebuf[MAXTAGLEN + 1];
     int bad = 0;
@@ -4605,31 +4606,31 @@ int have_all_schemas(void)
         }
     }
 
-    for (tbl = 0; tbl < thedb->num_dbs; tbl++) {
+    for (tbl = 0; tbl < cat->num_dbs; tbl++) {
         struct schema *s =
-            find_tag_schema(thedb->dbs[tbl], ".ONDISK");
+            find_tag_schema(cat->dbs[tbl], ".ONDISK");
         if (s == NULL) {
             logmsg(LOGMSG_ERROR, "Missing schema: table %s tag .ONDISK\n",
-                   thedb->dbs[tbl]->tablename);
+                   cat->dbs[tbl]->tablename);
             bad = 1;
         }
 
         if (sqlite_stat1 && table_field && index_field &&
-            strcasecmp(thedb->dbs[tbl]->tablename, "sqlite_stat1")) {
-            int nlen = strlen(thedb->dbs[tbl]->tablename);
+            strcasecmp(cat->dbs[tbl]->tablename, "sqlite_stat1")) {
+            int nlen = strlen(cat->dbs[tbl]->tablename);
             if (nlen >= table_field->len || nlen >= index_field->len) {
                 logmsg(LOGMSG_WARN,
                        "WARNING: table name %s too long for analyze\n",
-                       thedb->dbs[tbl]->tablename);
+                       cat->dbs[tbl]->tablename);
             }
         }
 
-        for (ix = 0; s && ix < thedb->dbs[tbl]->nix; ix++) {
+        for (ix = 0; s && ix < cat->dbs[tbl]->nix; ix++) {
             snprintf(namebuf, sizeof(namebuf), ".ONDISK_ix_%d", ix);
-            s = find_tag_schema(thedb->dbs[tbl], namebuf);
+            s = find_tag_schema(cat->dbs[tbl], namebuf);
             if (s == NULL) {
                 logmsg(LOGMSG_ERROR, "Missing schema: table %s tag %s\n",
-                       thedb->dbs[tbl]->tablename, namebuf);
+                       cat->dbs[tbl]->tablename, namebuf);
                 bad = 1;
             }
         }
@@ -6869,11 +6870,12 @@ struct schema *get_schema(const struct dbtable *db, int ix)
 }
 
 int collect_systable_dbinfo(void **data, int *npoints) {
+    struct catalog *cat = get_catalog();
     struct dbinfo_systable_entry *ent;
     *npoints = 0;
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        if (thedb->dbs[i]->dbnum != 0)
-            *npoints += (thedb->dbs[i]->nix);
+    for (int i = 0; i < cat->num_dbs; i++) {
+        if (cat->dbs[i]->dbnum != 0)
+            *npoints += (cat->dbs[i]->nix);
     }
     *data = NULL;
     if (npoints == 0)
@@ -6881,17 +6883,17 @@ int collect_systable_dbinfo(void **data, int *npoints) {
     ent = malloc(*npoints * sizeof(struct dbinfo_systable_entry));
     *data = ent;
     int entnum = 0;
-    for (int tblnum = 0; tblnum < thedb->num_dbs; tblnum++) {
-        if (thedb->dbs[tblnum]->dbnum == 0)
+    for (int tblnum = 0; tblnum < cat->num_dbs; tblnum++) {
+        if (cat->dbs[tblnum]->dbnum == 0)
             continue;
         struct dbinfo_systable_entry *e;
-        for (int ix = 0; ix < thedb->dbs[tblnum]->nix; ix++) {
+        for (int ix = 0; ix < cat->dbs[tblnum]->nix; ix++) {
             e = &ent[entnum++];
-            e->table_name = strdup(thedb->dbs[tblnum]->tablename);
-            e->lrl = getdefaultdatsize(thedb->dbs[tblnum]);
+            e->table_name = strdup(cat->dbs[tblnum]->tablename);
+            e->lrl = getdefaultdatsize(cat->dbs[tblnum]);
             e->lux = tblnum;
             e->ix = ix;
-            e->keylen = getdefaultkeysize(thedb->dbs[tblnum], ix);
+            e->keylen = getdefaultkeysize(cat->dbs[tblnum], ix);
         }
     }
 

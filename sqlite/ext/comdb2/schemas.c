@@ -47,12 +47,13 @@ struct systable_schema {
 
 static int collect_schemas(void **pd, int *pn)
 {
+    struct catalog *cat = get_catalog();
     int ntables = 0;
     int nrows = 0;
     sqlite3_int64 tableid = 0;
     struct systable_schema *data = NULL;
 
-    ntables = thedb->num_dbs + timepart_num_views();
+    ntables = cat->num_dbs + timepart_num_views();
 
     data = calloc(ntables, sizeof(struct systable_schema));
     if (!data && ntables > 0)

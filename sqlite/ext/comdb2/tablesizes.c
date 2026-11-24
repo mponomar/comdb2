@@ -134,13 +134,14 @@ static int systblTblSizeAddShard(systbl_tblsize_cursor *pCur,
 ** totals, which are reported after all the regular tables.
 */
 static int systblTblSizeAdvance(systbl_tblsize_cursor *pCur){
+  struct catalog *cat = get_catalog();
   struct sql_thread *thd = pthread_getspecific(query_info_key);
   struct dbtable *pDb;
   int bdberr;
   int rc;
 
-  while( pCur->iRowid < thedb->num_dbs ){
-    pDb = thedb->dbs[pCur->iRowid];
+  while( pCur->iRowid < cat->num_dbs ){
+    pDb = cat->dbs[pCur->iRowid];
     /* skip undecided 2pc ddl tables as sqlite_master does */
     if( !disttxn_ddl_table_pending(pDb->tablename) ){
       if( pDb->timepartition_name ){
@@ -159,8 +160,8 @@ static int systblTblSizeAdvance(systbl_tblsize_cursor *pCur){
   }
 
   /* done with the tables, report the time partitions */
-  while( pCur->iRowid < thedb->num_dbs + pCur->nTpts &&
-         !pCur->aTpts[pCur->iRowid - thedb->num_dbs].allowed ){
+  while( pCur->iRowid < cat->num_dbs + pCur->nTpts &&
+         !pCur->aTpts[pCur->iRowid - cat->num_dbs].allowed ){
     pCur->iRowid++;
   }
   return SQLITE_OK;
@@ -241,10 +242,11 @@ static int systblTblSizeColumn(
   sqlite3_context *ctx,
   int i
 ){
+    struct catalog *cat = get_catalog();
   systbl_tblsize_cursor *pCur = (systbl_tblsize_cursor*)cur;
 
-  if( pCur->iRowid >= thedb->num_dbs ){
-    systbl_tblsize_tpt *pTpt = &pCur->aTpts[pCur->iRowid - thedb->num_dbs];
+  if( pCur->iRowid >= cat->num_dbs ){
+    systbl_tblsize_tpt *pTpt = &pCur->aTpts[pCur->iRowid - cat->num_dbs];
     switch( i ){
       case STTS_TABLE: {
         sqlite3_result_text(ctx, pTpt->name, -1, NULL);
@@ -258,7 +260,7 @@ static int systblTblSizeColumn(
     return SQLITE_OK;
   }
 
-  struct dbtable *pDb = thedb->dbs[pCur->iRowid];
+  struct dbtable *pDb = cat->dbs[pCur->iRowid];
   char *x = pDb->tablename;
 
   switch( i ){
@@ -291,9 +293,10 @@ static int systblTblSizeRowid(sqlite3_vtab_cursor *cur, sqlite_int64 *pRowid){
 ** Return TRUE if the cursor has been moved off of the last row of output.
 */
 static int systblTblSizeEof(sqlite3_vtab_cursor *cur){
+    struct catalog *cat = get_catalog();
   systbl_tblsize_cursor *pCur = (systbl_tblsize_cursor*)cur;
 
-  return pCur->iRowid >= thedb->num_dbs + pCur->nTpts;
+  return pCur->iRowid >= cat->num_dbs + pCur->nTpts;
 }
 
 /*

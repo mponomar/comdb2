@@ -106,10 +106,11 @@ static int systblQueuesDisconnect(sqlite3_vtab *pVtab){
 }
 
 static int get_stats(struct systbl_queues_cursor *pCur) {
+    struct catalog *cat = get_catalog();
   struct consumer_stat stats[MAXCONSUMERS] = {{0}};
   unsigned long long depth = 0;
   char *spname = NULL;
-  struct dbtable *qdb = thedb->qdbs[pCur->last_qid];
+  struct dbtable *qdb = cat->qdbs[pCur->last_qid];
   struct sql_thread *thd = pthread_getspecific(query_info_key);
   uint32_t lockid = bdb_get_lid_from_cursortran(thd->clnt->dbtran.cursor_tran);
 
@@ -146,12 +147,13 @@ static int get_stats(struct systbl_queues_cursor *pCur) {
 ** Constructor for systbl_queues_cursor objects.
 */
 static int systblQueuesOpen(sqlite3_vtab *p, sqlite3_vtab_cursor **ppCursor){
+    struct catalog *cat = get_catalog();
   systbl_queues_cursor *pCur;
 
   pCur = sqlite3_malloc( sizeof(*pCur) );
   if( pCur==0 ) return SQLITE_NOMEM;
   memset(pCur, 0, sizeof(*pCur));
-  if (thedb->num_qdbs) {
+  if (cat->num_qdbs) {
       pCur->last_qid = 0;
       get_stats(pCur);
   } else {
@@ -173,9 +175,10 @@ static int systblQueuesClose(sqlite3_vtab_cursor *cur){
 ** Advance to the next queue
 */
 static int systblQueuesNext(sqlite3_vtab_cursor *cur){
+    struct catalog *cat = get_catalog();
   systbl_queues_cursor *pCur = (systbl_queues_cursor*)cur;
   pCur->last_qid++;
-  if (pCur->last_qid >= thedb->num_qdbs) {
+  if (pCur->last_qid >= cat->num_qdbs) {
       pCur->is_last = 1;
   } else {
       get_stats(pCur);

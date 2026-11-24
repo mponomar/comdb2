@@ -79,11 +79,12 @@ int consumer_change(const char *queuename, int consumern, const char *method)
 
 int do_alter_queues_int(struct schema_change_type *sc)
 {
+    struct catalog *cat = get_catalog();
     struct dbtable *db;
     int rc;
     db = getqueuebyname(sc->tablename);
     if (db == NULL) {
-        if (thedb->num_qdbs >= MAX_NUM_QUEUES) {
+        if (cat->num_qdbs >= MAX_NUM_QUEUES) {
             logmsg(LOGMSG_ERROR, "do_queue_change: too many queues\n");
             rc = -1;
         } else {
@@ -105,26 +106,28 @@ int do_alter_queues_int(struct schema_change_type *sc)
 
 void static add_to_qdbs(struct dbtable *db)
 {
-    thedb->qdbs =
-        realloc(thedb->qdbs, (thedb->num_qdbs + 1) * sizeof(struct dbtable *));
-    thedb->qdbs[thedb->num_qdbs++] = db;
+    struct catalog *cat = get_catalog();
+    cat->qdbs =
+        realloc(cat->qdbs, (cat->num_qdbs + 1) * sizeof(struct dbtable *));
+    cat->qdbs[cat->num_qdbs++] = db;
 
     /* Add queue to the hash. */
-    hash_add(thedb->qdb_hash, db);
+    hash_add(cat->qdb_hash, db);
 }
 
 int static remove_from_qdbs(struct dbtable *db)
 {
-    for (int i = 0; i < thedb->num_qdbs; i++) {
-        if (db == thedb->qdbs[i]) {
+    struct catalog *cat = get_catalog();
+    for (int i = 0; i < cat->num_qdbs; i++) {
+        if (db == cat->qdbs[i]) {
 
             /* Remove the queue from the hash. */
-            hash_del(thedb->qdb_hash, db);
+            hash_del(cat->qdb_hash, db);
 
             /* Shift the rest down one slot. */
-            --thedb->num_qdbs;
-            for (int j = i; j < thedb->num_qdbs; ++j) {
-                thedb->qdbs[j] = thedb->qdbs[j + 1];
+            --cat->num_qdbs;
+            for (int j = i; j < cat->num_qdbs; ++j) {
+                cat->qdbs[j] = cat->qdbs[j + 1];
             }
             return 0;
         }
@@ -379,12 +382,13 @@ extern int get_physical_transaction(bdb_state_type *bdb_state,
 
 static int perform_trigger_update_int(struct schema_change_type *sc, tran_type *in_ltran)
 {
+    struct catalog *cat = get_catalog();
     char *config = sc->newcsc2_for_default_cons_q ? sc->newcsc2_for_default_cons_q : sc->newcsc2;
     char * tablename = sc->newcsc2_for_default_cons_q ? sc->tablename_for_default_cons_q : sc->tablename;
 
     /* we are on on master
      * 1) write config/destinations to llmeta
-     * 2) create table in thedb->dbs
+     * 2) create table in cat->dbs
      * 3) stop/start threads for consumers, as needed
      * 4) send scdone, like any other sc
      */
@@ -468,7 +472,7 @@ static int perform_trigger_update_int(struct schema_change_type *sc, tran_type *
             rc = -1;
             goto done;
         }
-        if (thedb->num_qdbs >= MAX_NUM_QUEUES) {
+        if (cat->num_qdbs >= MAX_NUM_QUEUES) {
             cdb2buf_printf(sb, "!Too many queues.\n");
             cdb2buf_printf(sb, "FAILED\n");
             rc = -1;

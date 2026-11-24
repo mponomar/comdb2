@@ -36,12 +36,13 @@ typedef struct systable_partial_datacopies {
 
 int partial_datacopies_systable_collect(void **data, int *nrecords)
 {
+    struct catalog *cat = get_catalog();
     // first find number of records
     *nrecords = 0;
     struct dbtable *db;
     struct schema *schema;
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        db = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        db = cat->dbs[i];
         for (int j = 0; j < db->nix; j++) {
             schema = db->ixschema[j];
             if (schema->flags & SCHEMA_PARTIALDATACOPY) {
@@ -53,8 +54,8 @@ int partial_datacopies_systable_collect(void **data, int *nrecords)
     int idx = 0;
     struct field *member;
     systable_partial_datacopies_t *arr = calloc(*nrecords, sizeof(systable_partial_datacopies_t));
-    for (int i = 0; i < thedb->num_dbs; i++) {
-        db = thedb->dbs[i];
+    for (int i = 0; i < cat->num_dbs; i++) {
+        db = cat->dbs[i];
         for (int j = 0; j < db->nix; j++) {
             schema = db->ixschema[j];
             if (schema->flags & SCHEMA_PARTIALDATACOPY) {

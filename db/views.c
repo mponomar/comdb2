@@ -222,37 +222,39 @@ timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str
     timepart_views_t *views = views_create_all_views(views_str);
     if (!views)
         return NULL;
-    if (!dbenv->timepart_views) {
-        dbenv->timepart_views = views;
+    if (!dbenv->cat.timepart_views) {
+        dbenv->cat.timepart_views = views;
         return views;
     }
 
     /* reload: readers may hold the old pointer, so swap contents under views_lk */
     Pthread_rwlock_wrlock(&views_lk);
-    timepart_free_views_unlocked(dbenv->timepart_views);
-    *dbenv->timepart_views = *views;
+    timepart_free_views_unlocked(dbenv->cat.timepart_views);
+    *dbenv->cat.timepart_views = *views;
     Pthread_rwlock_unlock(&views_lk);
     free(views);
 
-    return dbenv->timepart_views;
+    return dbenv->cat.timepart_views;
 }
 
 static int _get_preemptive_rolltime(timepart_view_t *view)
 {
+    struct catalog *cat = get_catalog();
     if (IS_TIMEPARTITION(view->period)) {
         if (unlikely(view->period == VIEW_PARTITION_TEST2MIN))
             return 30;
-        return thedb->timepart_views->preemptive_rolltime;
+        return cat->timepart_views->preemptive_rolltime;
     }
     return 0;
 }
 
 static int _get_delete_lag(timepart_view_t *view)
 {
+    struct catalog *cat = get_catalog();
     if (IS_TIMEPARTITION(view->period)) {
         if (unlikely(view->period == VIEW_PARTITION_TEST2MIN))
             return 5;
-        return thedb->timepart_views->rollout_delete_lag;
+        return cat->timepart_views->rollout_delete_lag;
     }
     return 0;
 }
@@ -637,7 +639,8 @@ static struct dbtable *_table_alias_fallback(timepart_view_t *view, int i)
  */
 int views_handle_replicant_reload(void *tran, const char *name)
 {
-    timepart_views_t *_views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *_views = cat->timepart_views;
     timepart_view_t *view = NULL;
     timepart_view_t *old_view = NULL;
     struct dbtable *db;
@@ -999,6 +1002,7 @@ done:
  */
 void *_view_cron_phase1(struct cron_event *event, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     bdb_state_type *bdb_state = thedb->bdb_env;
     timepart_view_t *view;
     char *arg1 = (char *)event->arg1;
@@ -1039,7 +1043,7 @@ void *_view_cron_phase1(struct cron_event *event, struct errstat *err)
 #endif
         Pthread_rwlock_wrlock(&views_lk);
 
-        view = _get_view(thedb->timepart_views, name);
+        view = _get_view(cat->timepart_views, name);
         if (!view) {
             errstat_set_strf(err, "View %s missing", name);
             errstat_set_rc(err, rc = VIEW_ERR_BUG);
@@ -1170,6 +1174,7 @@ _view_cron_schedule_next_rollout(timepart_view_t *view, int timeCrtRollout,
  */
 void *_view_cron_phase2(struct cron_event *event, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     bdb_state_type *bdb_state = thedb->bdb_env;
     timepart_view_t *view;
     char *arg1 = (char *)event->arg1;
@@ -1203,7 +1208,7 @@ void *_view_cron_phase2(struct cron_event *event, struct errstat *err)
         rdlock_schema_lk();
         Pthread_rwlock_wrlock(&views_lk);
 
-        view = _get_view(thedb->timepart_views, name);
+        view = _get_view(cat->timepart_views, name);
         if (!view) {
             errstat_set_rc(err, rc = VIEW_ERR_BUG);
             errstat_set_strf(err, "View %s missing", name);
@@ -1346,7 +1351,8 @@ done:
 static char* comdb2_partition_info_locked(const char *partition_name, 
                                           const char *option)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     char *ret_str = NULL;
     int i;
@@ -1450,7 +1456,8 @@ static timepart_view_t* _check_shard_collision(timepart_views_t *views,
  */
 int comdb2_partition_check_name_reuse(const char *tblname, char **partname, int *indx)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     int rc = VIEW_NOERR;
 
@@ -1476,7 +1483,8 @@ int comdb2_partition_check_name_reuse(const char *tblname, char **partname, int 
  */
 void comdb2_partition_info_all(const char *option)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     int i;
     char *info;
@@ -1527,7 +1535,8 @@ char* comdb2_partition_info(const char *partition_name, const char *option)
  */
 int timepart_dump_timepartitions(FILE *dest)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     char *info;
     int has_tp = 0;
 
@@ -2586,6 +2595,7 @@ static void _view_unregister_shards_lkless(timepart_views_t *views,
                                            timepart_view_t *view,
                                            int *bump_dbopen)
 {
+    struct catalog *cat = get_catalog();
     struct dbtable *db;
     int i;
 
@@ -2598,7 +2608,7 @@ static void _view_unregister_shards_lkless(timepart_views_t *views,
              */
             if (db->sqlaliasname &&
                 !strncasecmp(db->tablename, view->name, strlen(db->tablename))) {
-                hash_del(thedb->sqlalias_hash, db);
+                hash_del(cat->sqlalias_hash, db);
                 free(db->sqlaliasname);
                 db->sqlaliasname = NULL;
                 if (bump_dbopen)
@@ -2669,11 +2679,12 @@ int timepart_foreach_shard_lockless(timepart_view_t *view,
  */
 timepart_view_t *timepart_reaquire_view(const char *partname)
 {
+    struct catalog *cat = get_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     
     views_lock();
-    views = thedb->timepart_views;
+    views = cat->timepart_views;
     view = _get_view(views, partname);
 
     return view;
@@ -2687,6 +2698,7 @@ timepart_view_t *timepart_reaquire_view(const char *partname)
 int timepart_foreach_shard(int func(const char*, timepart_view_t**, timepart_sc_arg_t*),
                            timepart_sc_arg_t *arg)
 {
+    struct catalog *cat = get_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     char next_shard[MAXTABLELEN + 1];
@@ -2694,7 +2706,7 @@ int timepart_foreach_shard(int func(const char*, timepart_view_t**, timepart_sc_
 
     Pthread_rwlock_rdlock(&views_lk);
 
-    views = thedb->timepart_views;
+    views = cat->timepart_views;
 
     view = _get_view(views, arg->part_name);
     if (!view) {
@@ -2790,7 +2802,8 @@ static void print_dbg_verbose(const char *name, uuid_t *source_id,
  */
 int timepart_update_retention(void *tran, const char *name, int retention, struct errstat *err)
 {
-   timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+   timepart_views_t *views = cat->timepart_views;
    timepart_view_t *view;
    int rc = VIEW_NOERR;
 
@@ -2945,10 +2958,11 @@ static int _validate_retention_change(timepart_view_t *view, const char *name, i
  */
 int timepart_validate_retention_change(const char *name, int new_retention, int is_manual, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     int rc;
 
     Pthread_rwlock_rdlock(&views_lk);
-    rc = _validate_retention_change(_get_view(thedb->timepart_views, name), name, new_retention, is_manual, err);
+    rc = _validate_retention_change(_get_view(cat->timepart_views, name), name, new_retention, is_manual, err);
     Pthread_rwlock_unlock(&views_lk);
 
     return rc;
@@ -2982,6 +2996,7 @@ int timepart_reconfigure_retention(const char *name, int new_retention, int is_m
                                    const char **partition_name_out, char ***names_out, int *nnames_out,
                                    int *is_increase_out, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     timepart_view_t *view;
     timepart_view_t *newview = NULL;
     timepart_shard_t *old_order = NULL;
@@ -3000,7 +3015,7 @@ int timepart_reconfigure_retention(const char *name, int new_retention, int is_m
 
     Pthread_rwlock_rdlock(&views_lk);
 
-    view = _get_view(thedb->timepart_views, name);
+    view = _get_view(cat->timepart_views, name);
     rc = _validate_retention_change(view, name, new_retention, is_manual, err);
     if (rc != VIEW_NOERR)
         goto done_locked;
@@ -3176,7 +3191,8 @@ done_locked:
  */
 int timepart_replace_inmem_view(timepart_view_t *newview)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *oldview;
     int idx = -1;
 
@@ -3188,9 +3204,9 @@ int timepart_replace_inmem_view(timepart_view_t *newview)
     }
     views->views[idx] = newview;
     /* shards still point at the old view's name; re-point before the free */
-    for (int i = 0; i < thedb->num_dbs; i++)
-        if (thedb->dbs[i]->timepartition_name == oldview->name)
-            thedb->dbs[i]->timepartition_name = newview->name;
+    for (int i = 0; i < cat->num_dbs; i++)
+        if (cat->dbs[i]->timepartition_name == oldview->name)
+            cat->dbs[i]->timepartition_name = newview->name;
     Pthread_rwlock_unlock(&views_lk);
 
     timepart_free_view(oldview);
@@ -3236,13 +3252,14 @@ static int _view_update_table_version(timepart_view_t *view, tran_type *tran)
  */
 int timepart_get_num_shards(const char *view_name)
 {
+    struct catalog *cat = get_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     int nshards;
 
     Pthread_rwlock_rdlock(&views_lk);
 
-    views = thedb->timepart_views;
+    views = cat->timepart_views;
 
     view = _get_view(views, view_name);
     if (view)
@@ -3298,6 +3315,7 @@ static cron_sched_t *_get_sched_byname(enum view_partition_period period,
 const char *timepart_is_next_shard(const char *shardname,
                                    unsigned long long *version)
 {
+    struct catalog *cat = get_catalog();
     timepart_views_t *views;
     timepart_view_t *view;
     int i;
@@ -3307,7 +3325,7 @@ const char *timepart_is_next_shard(const char *shardname,
 
     Pthread_rwlock_rdlock(&views_lk);
 
-    views = thedb->timepart_views;
+    views = cat->timepart_views;
 
     for (i = 0; i < views->nviews; i++) {
         view = views->views[i];
@@ -3647,6 +3665,7 @@ int partition_truncate_callback(tran_type *tran, struct schema_change_type *s)
 /* truncate rollout */
 void *_view_cron_new_rollout(struct cron_event *event, struct errstat *err)
 {
+    struct catalog *cat = get_catalog();
     bdb_state_type *bdb_state = thedb->bdb_env;
     timepart_view_t *view;
     int rc = VIEW_NOERR;
@@ -3677,7 +3696,7 @@ void *_view_cron_new_rollout(struct cron_event *event, struct errstat *err)
 #endif
         Pthread_rwlock_wrlock(&views_lk);
 
-        view = _get_view(thedb->timepart_views, name);
+        view = _get_view(cat->timepart_views, name);
         if (view) {
             /* update the current shard */
             int next_shard = (view->current_shard + 1) % view->retention;
@@ -3748,6 +3767,7 @@ static int _create_inmem_view(timepart_views_t *views, timepart_view_t *view,
 
 int timepart_create_inmem_view(timepart_view_t *view)
 {
+    struct catalog *cat = get_catalog();
     char *name_dup;
     int period;
     int rolltime;
@@ -3756,7 +3776,7 @@ int timepart_create_inmem_view(timepart_view_t *view)
     int rc;
 
     Pthread_rwlock_wrlock(&views_lk);
-    rc = _create_inmem_view(thedb->timepart_views, view, &err);
+    rc = _create_inmem_view(cat->timepart_views, view, &err);
 
     if (rc == VIEW_NOERR)
         _extract_info(view, &name_dup, &period, &rolltime, &source_id);
@@ -3791,11 +3811,12 @@ int timepart_create_inmem_view(timepart_view_t *view)
 
 int timepart_destroy_inmem_view(const char *name)
 {
+    struct catalog *cat = get_catalog();
     timepart_view_t *view;
     int idx;
 
     Pthread_rwlock_wrlock(&views_lk);
-    view = _get_view_index(thedb->timepart_views, name, &idx);
+    view = _get_view_index(cat->timepart_views, name, &idx);
     if (!view) {
         logmsg(LOGMSG_ERROR, "%s: unable to find partition %s\n", __func__,
                name);
@@ -3803,7 +3824,7 @@ int timepart_destroy_inmem_view(const char *name)
         return VIEW_ERR_EXIST;
     }
 
-    _remove_view_entry(thedb->timepart_views, idx);
+    _remove_view_entry(cat->timepart_views, idx);
 
     Pthread_rwlock_unlock(&views_lk);
 
@@ -3819,16 +3840,18 @@ int timepart_destroy_inmem_view(const char *name)
 
 int timepart_num_views(void)
 {
-    return thedb->timepart_views ? thedb->timepart_views->nviews : 0;
+    struct catalog *cat = get_catalog();
+    return cat->timepart_views ? cat->timepart_views->nviews : 0;
 }
 
 const char *timepart_name(int i)
 {
+    struct catalog *cat = get_catalog();
     const char *name = NULL;
     Pthread_rwlock_rdlock(&views_lk);
 
-    if (i >= 0 && i < thedb->timepart_views->nviews)
-        name = thedb->timepart_views->views[i]->name;
+    if (i >= 0 && i < cat->timepart_views->nviews)
+        name = cat->timepart_views->views[i]->name;
 
     Pthread_rwlock_unlock(&views_lk);
 
@@ -3842,11 +3865,12 @@ void timepart_alias_table(timepart_view_t *view, struct dbtable *db)
 
 int timepart_is_partition(const char *name)
 {
+    struct catalog *cat = get_catalog();
     timepart_view_t *view;
     int ret = 0;
 
     Pthread_rwlock_rdlock(&views_lk);
-    view = _get_view(thedb->timepart_views, name);
+    view = _get_view(cat->timepart_views, name);
     if (view)
         ret = 1;
     Pthread_rwlock_unlock(&views_lk);
@@ -3856,11 +3880,12 @@ int timepart_is_partition(const char *name)
 
 int timepart_allow_drop(const char *zPartitionName)
 {
+    struct catalog *cat = get_catalog();
     timepart_view_t *view;
     int ret = -1;
 
     Pthread_rwlock_rdlock(&views_lk);
-    view = _get_view(thedb->timepart_views, zPartitionName);
+    view = _get_view(cat->timepart_views, zPartitionName);
     if (view && view->rolltype == TIMEPART_ROLLOUT_TRUNCATE)
         ret = 0;
     Pthread_rwlock_unlock(&views_lk);
@@ -3887,6 +3912,7 @@ int timepart_clone_access_version(tran_type *tran,
 char *timepart_shard_name(const char *p, int i, int aliased,
                           unsigned long long *version)
 {
+    struct catalog *cat = get_catalog();
     char *ret = NULL;
     timepart_view_t *view;
 
@@ -3897,7 +3923,7 @@ char *timepart_shard_name(const char *p, int i, int aliased,
         return NULL;
 
     Pthread_rwlock_rdlock(&views_lk);
-    view = _get_view(thedb->timepart_views, p);
+    view = _get_view(cat->timepart_views, p);
     if (view && i < view->nshards) {
         struct dbtable *db = get_dbtable_by_name(view->shards[i].tblname);
         if (aliased && db->sqlaliasname)
@@ -4000,9 +4026,10 @@ void partition_unpublish(struct schema_change_type *sc)
 /* return the default value for a manual partition */
 int logical_partition_next_rollout(const char *name)
 {
+    struct catalog *cat = get_catalog();
     int ret = -1;
     Pthread_rwlock_rdlock(&views_lk);
-    timepart_view_t *view = _get_view(thedb->timepart_views, name);
+    timepart_view_t *view = _get_view(cat->timepart_views, name);
     if (!view) {
         logmsg(LOGMSG_ERROR, "Partition %s does not exist!\n", name);
         ret = 0;
@@ -4032,10 +4059,11 @@ done:
  */
 int timepart_rollout(const char *partname)
 {
+    struct catalog *cat = get_catalog();
     int rc = ROLLOUT_INVALID;
 
     Pthread_rwlock_rdlock(&views_lk);
-    timepart_view_t *view = _get_view(thedb->timepart_views, partname);
+    timepart_view_t *view = _get_view(cat->timepart_views, partname);
     if (!view) {
         goto done;
     }
@@ -4058,7 +4086,8 @@ __thread int have_views_lk = 0;
 int timepart_analyze_partition(char *name, void *td, struct sqlclntstate *clnt,
                                struct errstat *err)
 {
-    timepart_views_t *views = thedb->timepart_views;
+    struct catalog *cat = get_catalog();
+    timepart_views_t *views = cat->timepart_views;
     timepart_view_t *view;
     int tblcnt = 0;
     char **tables = NULL;
