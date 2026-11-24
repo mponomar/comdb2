@@ -12,6 +12,7 @@
 #include "bdb_int.h"
 
 #include "logmsg.h"
+#include "snap_catalog.h"
 
 extern int gbl_max_lua_source_len;
 int gbl_fail_to_create_default_cons = 0;
@@ -765,8 +766,13 @@ int finalize_default_cons(struct schema_change_type *sc)
 // -----------------
 // LUA SQL FUNCTIONS
 // -----------------
+/* Before the list changes: a snapshot that sees the new list must build its
+ * catalog (snap_catalog.c).  The master finalizes under the schema lock,
+ * before the commit, as for a table; a replicant has already called it in
+ * scdone_callback(). */
 #define reload_lua_funcs(type, pfx)                                            \
     BDB_BUMP_DBOPEN_GEN(type, NULL);                                           \
+    snap_catalog_schema_changed();                                             \
     ++gbl_lua_version;                                                         \
     do {                                                                       \
        lua_func_list_free(&thedb->lua_##pfx##funcs);                           \

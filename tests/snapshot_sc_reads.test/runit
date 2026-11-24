@@ -87,7 +87,7 @@ live() {
     run_lines "$setup"
     local fifo=$(mktemp -u)
     mkfifo $fifo
-    $SQL - < $fifo > out.$name 2>&1 &
+    ${SNAP_SQL:-$SQL} - < $fifo > out.$name 2>&1 &
     local pid=$!
     exec 3> $fifo
     echo "begin" >&3
@@ -212,6 +212,23 @@ live add_column_under_view "$VIEW" $'alter table T add k int\ninsert into T valu
 live rebuild_under_view "$VIEW" $'insert into T values(4,4)\nrebuild T' "$SELV" "$ROWS"
 live drop_table_under_view "$VIEW" "drop table T" "$SELV" "$ROWS"
 live rename_table_under_view "$VIEW" "alter table T rename to T_r" "$SELV" "$ROWS"
+# lua sql functions: the functions and their procedures as of the start
+LUAF="create procedure T_f version 'v1' {local function T_f(x) return x + 1 end}"
+LUAF2="create procedure T_f version 'v2' {local function T_f(x) return x + 10 end}"
+LUAFN="create lua scalar function T_f"
+live lua_func_new "" "$LUAF"$'\n'"$LUAFN" "select T_f(1) as v" "ERR no such function"
+live lua_func_new_after_sc "" $'alter table T add k int\n'"$LUAF"$'\n'"$LUAFN" "select T_f(1) as v" \
+    "ERR no such function"
+live lua_func_drop "$LUAF"$'\n'"$LUAFN" "drop lua scalar function T_f" "select T_f(1) as v" "(v=2.000000)"
+live lua_func_replace "$LUAF"$'\n'"$LUAFN" "$LUAF2"$'\n'"put default procedure T_f 'v2'" "select T_f(1) as v" "(v=2.000000)"
+# the same with the snapshot on the master, which applies no scdone record
+SNAP_SQL="cdb2sql ${CDB2_OPTIONS} ${dbname} default"
+if [[ -n "${CLUSTER}" ]]; then
+    SNAP_SQL="cdb2sql ${CDB2_OPTIONS} ${dbname} --host $($SQL --tabs "select host from comdb2_cluster where is_master = 'Y'")"
+fi
+live lua_func_new_master "" "$LUAF"$'\n'"$LUAFN" "select T_f(1) as v" "ERR no such function"
+live lua_func_drop_master "$LUAF"$'\n'"$LUAFN" "drop lua scalar function T_f" "select T_f(1) as v" "(v=2.000000)"
+unset SNAP_SQL
 # the transaction cannot write a table as it was before a schema change
 live write_old_table "" "rebuild T" "insert into T values(9,9)" "ERR was schema changed"
 # "delfiles" removes the old files of a table, which the snapshot needs: a
