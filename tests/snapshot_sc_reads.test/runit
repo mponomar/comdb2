@@ -45,8 +45,10 @@ run_lines() {
 
 # check <case> <output of the transaction> <expected>: the expected rows of
 # the statement after "select 'last'", "ERR <text>" for an error of the
-# rest of the transaction, "ANYERR <text>" for an error of any statement, or
-# "OK" for no error in the transaction.  The
+# rest of the transaction, "ANYERR <text>" for an error of any statement,
+# "HAS <text>" for <text> in the output after "select 'last'", without
+# errors, ignoring case (T: the table of the case), or "OK" for no error in the
+# transaction.  The
 # output has the rows of each statement, then a "[statement] rc 0" line;
 # errors come from stderr, so not in order.
 check() {
@@ -56,6 +58,9 @@ check() {
     local rows=$(sed '$d' <<< "$got")
     if [[ "$exp" == "OK" ]]; then
         grep -q "failed with" <<< "$out" || return
+    elif [[ "$exp" == "HAS "* ]]; then
+        local text=${exp#HAS } after=$(sed -n "/^\[select 'last' as last\] rc 0$/,\$p" <<< "$out")
+        ! grep -q "failed with" <<< "$out" && grep -qiF -- "${text//T/$T}" <<< "$after" && return
     elif [[ "$exp" == "ANYERR "* ]]; then
         grep -q "failed with.*${exp#ANYERR }" <<< "$out" && return
     elif [[ "$exp" == "ERR "* ]]; then
@@ -79,7 +84,8 @@ insert into $T values(1,1),(2,2),(3,3)"
 
 # live <case> <setup> <change> <query> <expected> [<first>]: a snapshot
 # reads the table (or runs <first>), the change commits, and the snapshot
-# runs <query>; T in the arguments is the table of the case
+# runs <query>; T in the arguments is the table of the case.  $SNAP_PRE, if
+# set, is sent before "begin".
 live() {
     local name=$1
     new_table
@@ -90,6 +96,7 @@ live() {
     ${SNAP_SQL:-$SQL} - < $fifo > out.$name 2>&1 &
     local pid=$!
     exec 3> $fifo
+    [[ -n "$SNAP_PRE" ]] && echo "$SNAP_PRE" >&3
     echo "begin" >&3
     echo "${first:-select count(*) from $T}" >&3
     sleep 2
@@ -199,6 +206,12 @@ live new_table "" $'create table T_new(i int)\ninsert into T_new values(7)' "sel
     "ERR no such table"
 # full rename
 live rename_read_old "" "alter table T rename to T_r" "$SEL" "$ROWS"
+# EXPLAIN names the snapshot's table and index, not the current ones
+# (comdb2's plan, "set explain on": statements are described, not run)
+SNAP_PRE="set explain on"
+live explain_old_table "" "alter table T add k int" "$SEL" 'HAS Open read cursor [0] on table "T"'
+live explain_old_index "create index T_j on T(j)" "drop index T_j on T" "$SELJ" 'HAS on index "T_J" of table "T"'
+unset SNAP_PRE
 live rename_read_new "" "alter table T rename to T_r" "select * from T_r order by i" "ERR no such table"
 live rename_swap "" $'alter table T rename to T_r\ncreate table T(i int, j int)\ninsert into T values(50,50)' \
     "$SEL" "$ROWS"

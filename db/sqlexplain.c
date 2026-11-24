@@ -118,12 +118,7 @@ static void print_field(struct sqlclntstate *clnt, Vdbe *v, struct cursor_info *
         return;
     } 
     
-    struct dbtable *db = NULL;
-    if (cinfo->tbl < thedb->num_dbs) {
-        assert(cinfo->tbl >= 0);
-        db = thedb->dbs[cinfo->tbl];
-    }
-
+    struct dbtable *db = cinfo->db;
     if (db == NULL) {
         sprintf(buf, "field%d", num);
         return;
@@ -133,7 +128,7 @@ static void print_field(struct sqlclntstate *clnt, Vdbe *v, struct cursor_info *
     char scname[100];
 
     if (cinfo->ix != -1) {
-        if (cinfo->ix <= db->nix) {
+        if (cinfo->ix < db->nix) {
             sc = db->ixschema[cinfo->ix];
         } else {
             snprintf(scname, sizeof(scname), ".ONDISK_ix_%d", cinfo->ix);
@@ -190,12 +185,10 @@ int print_cursor_description(struct sqlclntstate *clnt, strbuf *out, struct curs
             strbuf_appendf(out, "index ");
         }
         strbuf_appendf(out, "temp_%d", cinfo->tbl);
-    } else if (cinfo->tbl < 0) {
+    } else if (cinfo->db == NULL) {
         strbuf_append(out, "table \"???\"");
     } else {
-        struct dbtable *db;
-
-        db = thedb->dbs[cinfo->tbl];
+        struct dbtable *db = cinfo->db;
 
         if (cinfo->ix != -1) {
             if (cinfo->ix < db->nix) {
@@ -380,6 +373,7 @@ void describe_cursor(Vdbe *v, int pc, struct cursor_info *cur)
         struct dbtable *db = get_sqlite_db(sqlthd, op->p2, &cur->ix);
         if (db != NULL) {
             cur->tbl = db->dbs_idx;
+            cur->db = db;
         } else {
             cur->ix = -1;
             cur->tbl = -1;

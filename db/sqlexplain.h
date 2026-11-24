@@ -23,6 +23,7 @@ struct cursor_info {
     int dbid;
     int rootpage;
     int tbl;
+    struct dbtable *db; /* the table of a non-temp cursor, from the statement's catalog */
     int ix;
     struct schema *sc;
     int istemp;
