@@ -61,6 +61,8 @@
 #include <schema_lk.h>
 
 #include "logmsg.h"
+#include "gettimeofday_ms.h"
+#include <poll.h>
 #include "txn_properties.h"
 #include <dbinc/db.h>
 
@@ -2879,15 +2881,10 @@ static int get_modsnap_start_lsn(bdb_state_type *bdb_state, bdb_attr_type *bdb_a
         *p_modsnap_start_lsn_file = modsnap_start_lsn.file;
         *p_modsnap_start_lsn_offset = modsnap_start_lsn.offset;
     } else if (durable_lsns_are_enabled) {
-        uint32_t durable_gen;
-        const int rc = request_durable_lsn_from_master(
-            bdb_state, p_modsnap_start_lsn_file, p_modsnap_start_lsn_offset, &durable_gen);
-
-        if (rc) {
-            logmsg(LOGMSG_ERROR, "%s: Failed to get durable LSN from master with rc %d\n",
-                __func__, rc);
-            return rc;
-        }
+        /* bdb_get_modsnap_durable_start() gives it to the caller, which
+         * passes it in as given */
+        logmsg(LOGMSG_ERROR, "%s: durable LSNs: the start LSN must be given\n", __func__);
+        return -1;
     } else {
         // The 'current' LSN is the last one that updated genids.
         // This can be lower than the recoverable LSN. If it is, then
@@ -2909,6 +2906,57 @@ static int get_modsnap_start_lsn(bdb_state_type *bdb_state, bdb_attr_type *bdb_a
     }
 
     return 0;
+}
+
+/* The commit this node has applied last: the LSN a snapshot that starts now
+ * starts from (see get_modsnap_start_lsn()), and its generation */
+static void applied_commit_lsn(bdb_state_type *bdb_state, DB_LSN *lsn, uint32_t *gen)
+{
+    bdb_get_commit_genid_generation(bdb_state, lsn, gen);
+    if (lsn->file == 0 || lsn->offset == 1) /* none, or truncated away */
+        __log_txn_lsn(bdb_state->dbenv, lsn, NULL, NULL);
+}
+
+int bdb_get_modsnap_durable_start(bdb_state_type *bdb_state, bdb_attr_type *bdb_attr, unsigned int *file,
+                                  unsigned int *offset)
+{
+    uint32_t durable_gen, gen;
+    DB_LSN durable, applied;
+    int rc;
+
+    if (bdb_state->parent)
+        bdb_state = bdb_state->parent;
+    if ((rc = request_durable_lsn_from_master(bdb_state, file, offset, &durable_gen)) != 0) {
+        logmsg(LOGMSG_ERROR, "%s: cannot get the durable LSN from the master, rc %d\n", __func__, rc);
+        return rc;
+    }
+    durable.file = *file;
+    durable.offset = *offset;
+
+    /* A replicant can be behind the durable LSN.  Reading before it applies
+     * the commits up to it would show them to the snapshot as they apply,
+     * and the tables as they were before the schema changes among them. */
+    int waitms = bdb_attr_get(bdb_attr, BDB_ATTR_DURABLE_LSN_REQUEST_WAITMS);
+    if (waitms <= 0)
+        waitms = 1000;
+    uint64_t start = gettimeofday_ms();
+    for (;;) {
+        applied_commit_lsn(bdb_state, &applied, &gen);
+        if (gen == durable_gen && log_compare(&applied, &durable) >= 0)
+            return 0;
+        if (gen > durable_gen) {
+            /* a new master: the durable LSN may be one this node never gets */
+            break;
+        }
+        if (gettimeofday_ms() - start >= waitms)
+            break;
+        poll(NULL, 0, 1);
+    }
+    logmsg(LOGMSG_WARN,
+           "%s: not durable: applied %u:%u gen %u, durable %u:%u gen %u, after %" PRIu64 " ms\n",
+           __func__, applied.file, applied.offset, gen, durable.file, durable.offset, durable_gen,
+           gettimeofday_ms() - start);
+    return BDBERR_NOT_DURABLE;
 }
 
 int bdb_get_modsnap_start_state(bdb_state_type *bdb_state,

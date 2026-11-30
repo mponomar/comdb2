@@ -1521,18 +1521,28 @@ int bdb_check_modsnap_start(bdb_state_type *bdb_state, unsigned int modsnap_star
  */
 int bdb_is_modsnap_txn_allowed_to_open_cursors(void * registration);
 
+/* With durable LSNs, a modsnap transaction starts from the master's
+ * durable LSN.  Get it into *file and *offset and wait, at most
+ * durable_lsn_request_waitms, until this node has applied it; then pass it to
+ * bdb_get_modsnap_start_state() as given.  Call without the bdb lock or the
+ * schema lock: applying needs them.  Returns 0, or non-0 if the transaction
+ * is not durable on this node. */
+int bdb_get_modsnap_durable_start(bdb_state_type *bdb_state, bdb_attr_type *bdb_attr, unsigned int *file,
+                                  unsigned int *offset);
+
 /* bdb_get_modsnap_start_state --
- * Get the start state for a new modsnap transaction. A modsnap transaction's start state includes 
+ * Get the start state for a new modsnap transaction. A modsnap transaction's start state includes
  * its start lsn and the checkpoint lsn preceding its start lsn.
  *
  * bdb_state: Caller's bdb state.
  * bdb_attr: Caller's bdb attr.
- * is_ha_retry: 1 if transaction is a hasql retry. 0 otherwise.
+ * is_ha_retry: 1 if the caller gives the start lsn: a hasql retry, or the
+ *              durable lsn (bdb_get_modsnap_durable_start()).  0 otherwise.
  * snapshot_epoch: Snapshot epoch if a PIT snapshot or 0 if not a PIT snapshot.
- * modsnap_start_lsn_file: If transaction is a hasql retry, 
+ * modsnap_start_lsn_file: If the start lsn is given,
  *                       then this should be set by the caller to the retry start lsn file.
  *                       Otherwise, this gets set to the modsnap start lsn file.
- * modsnap_start_lsn_offset: If transaction is a hasql retry, 
+ * modsnap_start_lsn_offset: If the start lsn is given,
  *                         then this should be set by the caller to the retry start lsn offset;
  *                         Otherwise, this gets set to the modsnap start lsn offset.
  * last_checkpoint_lsn_file: This gets set to the checkpoint lsn file preceding the start lsn.

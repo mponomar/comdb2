@@ -1745,15 +1745,22 @@ static int populate_modsnap_state(struct sqlclntstate *clnt)
     struct dbtable *db = &thedb->static_table;
     assert(db->handle);
 
+    int lsn_given = clnt->is_hasql_retry;
+    if (clnt->is_hasql_retry) {
+        get_snapshot(clnt, (int *)&clnt->modsnap_start_lsn_file, (int *)&clnt->modsnap_start_lsn_offset);
+    } else if (!clnt->snapshot && bdb_attr_get(thedb->bdb_attr, BDB_ATTR_DURABLE_LSNS)) {
+        /* waits for this node to apply it: without the locks */
+        if ((rc = bdb_get_modsnap_durable_start(db->handle, thedb->bdb_attr, &clnt->modsnap_start_lsn_file,
+                                                &clnt->modsnap_start_lsn_offset)) != 0)
+            return rc;
+        lsn_given = 1;
+    }
+
     bdb_state_type *const bdb_state = thedb->bdb_env;
     BDB_READLOCK(__func__);
     rdlock_schema_lk();
 
-    if (clnt->is_hasql_retry) {
-        get_snapshot(clnt, (int *)&clnt->modsnap_start_lsn_file, (int *)&clnt->modsnap_start_lsn_offset);
-    }
-
-    rc = bdb_get_modsnap_start_state(db->handle, thedb->bdb_attr, clnt->is_hasql_retry, clnt->snapshot,
+    rc = bdb_get_modsnap_start_state(db->handle, thedb->bdb_attr, lsn_given, clnt->snapshot,
                                      &clnt->modsnap_start_lsn_file, &clnt->modsnap_start_lsn_offset,
                                      &clnt->last_checkpoint_lsn_file, &clnt->last_checkpoint_lsn_offset);
     if (rc) {
