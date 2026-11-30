@@ -111,10 +111,10 @@ live() {
 }
 
 # live_twice <case> <first change> <change> <query> <expected>: a snapshot
-# reads T, the first change commits (it does not change T), and the snapshot
-# reads T again through a catalog that has T as the current table.  Then the
-# change commits, and the snapshot runs <query>: the catalog is built again,
-# with T as it was.
+# reads T, the first change commits, and the snapshot reads T again (3 rows)
+# through a catalog built for the first change.  Then the change commits,
+# and the snapshot runs <query>: the catalog is built again for what the
+# change marked, and keeps what it had for the first.
 live_twice() {
     local name=$1
     new_table
@@ -288,6 +288,12 @@ live_twice add_column "$OTHER" $'alter table T add k int\ninsert into T values(5
 live_twice add_index "$OTHER" $'insert into T values(4,4)\ncreate index T_j on T(j)' "$SELJ" "$JS"
 live_twice drop "$OTHER" "drop table T" "$SEL" "$ROWS"
 live_twice write_old_table "$OTHER" "rebuild T" "insert into T values(9,9)" "ERR was schema changed"
+# T is an old table after the first change: it stays one when the catalog is
+# built again for another table, or for T again
+live_twice old_table_kept "alter table T add k int" "$OTHER" "$SEL" "$ROWS"
+live_twice old_table_changed_again "alter table T add k int" $'alter table T add m int\ninsert into T values(5,5,5,5)' \
+    "$SEL" "$ROWS"
+live_twice old_table_dropped "alter table T add k int" "drop table T" "$SEL" "$ROWS"
 
 asof insert "insert into T values(4,4)" "$SEL" "$ROWS"
 asof add_column "alter table T add k int" "$SEL" "$ROWS"

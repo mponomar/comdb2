@@ -1260,7 +1260,7 @@ void *_view_cron_phase2(struct cron_event *event, struct errstat *err)
          * partitions again (snap_catalog.c).  A snapshot refreshes its
          * views under views_lk, which we hold, so it cannot see the new
          * views before this. */
-        snap_catalog_schema_changed();
+        snap_catalog_mark_all();
         gbl_views_gen++;
         view->version = gbl_views_gen;
 

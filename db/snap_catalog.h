@@ -28,11 +28,31 @@ struct catalog;
 struct timepart_views;
 struct tran_tag;
 
-/* A schema change is about to become visible.  Call with the schema lock
- * held exclusively, before the commit; or, for a change that sqlite engines
- * only see through gbl_views_gen (time partitions), with views_lk held for
- * write, before bumping gbl_views_gen. */
-void snap_catalog_schema_changed(void);
+/* The catalog of a modsnap snapshot of clnt, which sees the system catalog
+ * until a schema change marks it.  Call before the snapshot picks its start
+ * LSN, so that no change after the start LSN misses it; it is freed with
+ * snap_catalog_free().  Returns 0, or -1 if out of memory. */
+int snap_catalog_register(struct sqlclntstate *clnt);
+
+/* The snapshot of clnt has its start LSN.  Call with the schema lock held
+ * for read.  A start LSN older than this node's state (AS OF, a hasql retry,
+ * a durable LSN behind the applied commits) may be before a schema change
+ * that marked the catalogs before this one was registered. */
+void snap_catalog_started(struct sqlclntstate *clnt);
+
+/* Mark what a schema change changes on the catalog of every snapshot: then
+ * each reads it from llmeta as of its start LSN at its next statement.  Mark
+ * with the schema lock held for write until the change commits, or after
+ * the commit.  Marking more than changed only costs a read. */
+/* the tables of these names (NULL: none), and the views and lua functions */
+void snap_catalog_mark_tables(const char *name1, const char *name2);
+/* the views and lua functions */
+void snap_catalog_mark_meta(void);
+/* everything */
+void snap_catalog_mark_all(void);
+/* what a schema change of this scdone type (scdone_t) changes, given the
+ * name of its table and, for a rename, the new name */
+void snap_catalog_mark_scdone(int type, const char *table, const char *newname);
 
 /* Make clnt->dbtran.snap_catalog the tables as of the modsnap start LSN.
  * Sets *id to the id of the catalog, or to 0 if the snapshot sees the

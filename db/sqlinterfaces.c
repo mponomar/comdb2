@@ -1745,14 +1745,21 @@ static int populate_modsnap_state(struct sqlclntstate *clnt)
     struct dbtable *db = &thedb->static_table;
     assert(db->handle);
 
+    /* linked before the start LSN is picked: a schema change after it marks
+     * the catalog */
+    if (snap_catalog_register(clnt))
+        return -1;
+
     int lsn_given = clnt->is_hasql_retry;
     if (clnt->is_hasql_retry) {
         get_snapshot(clnt, (int *)&clnt->modsnap_start_lsn_file, (int *)&clnt->modsnap_start_lsn_offset);
     } else if (!clnt->snapshot && bdb_attr_get(thedb->bdb_attr, BDB_ATTR_DURABLE_LSNS)) {
         /* waits for this node to apply it: without the locks */
         if ((rc = bdb_get_modsnap_durable_start(db->handle, thedb->bdb_attr, &clnt->modsnap_start_lsn_file,
-                                                &clnt->modsnap_start_lsn_offset)) != 0)
+                                                &clnt->modsnap_start_lsn_offset)) != 0) {
+            snap_catalog_free(&clnt->dbtran.snap_catalog);
             return rc;
+        }
         lsn_given = 1;
     }
 
@@ -1785,11 +1792,14 @@ static int populate_modsnap_state(struct sqlclntstate *clnt)
         goto done;
     }
 
+    snap_catalog_started(clnt);
     clnt->modsnap_in_progress = 1;
 
 done:
     unlock_schema_lk();
     BDB_RELLOCK();
+    if (rc)
+        snap_catalog_free(&clnt->dbtran.snap_catalog);
     return rc;
 }
 

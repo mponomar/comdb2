@@ -1464,7 +1464,7 @@ int scdone_callback(bdb_state_type *bdb_state, const char table[], void *arg,
                     scdone_t type)
 {
     /* before the change is visible: the commit is already in the log */
-    snap_catalog_schema_changed();
+    snap_catalog_mark_scdone(type, table, (const char *)arg);
 
     int rc = SCDONE_CALLBACKS[type](table, arg, type);
 

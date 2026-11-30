@@ -338,7 +338,10 @@ int llog_scdone_rename_wrapper(bdb_state_type *bdb_state,
     }
     /* replicants do this in scdone_callback */
     sc_bump_changed_gen(s->done_type, s->db ? s->db : get_dbtable_by_name(s->tablename));
-    snap_catalog_schema_changed();
+    if (s->partition.type != PARTITION_NONE)
+        snap_catalog_mark_all(); /* the time partitions name tables in sql */
+    else
+        snap_catalog_mark_scdone(s->done_type, s->tablename, newlen ? mashup + oldlen : NULL);
 
     if (!tran)
         rc = bdb_llog_scdone(bdb_state, s->done_type, mashup, oldlen + newlen,

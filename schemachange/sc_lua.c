@@ -772,7 +772,7 @@ int finalize_default_cons(struct schema_change_type *sc)
  * scdone_callback(). */
 #define reload_lua_funcs(type, pfx)                                            \
     BDB_BUMP_DBOPEN_GEN(type, NULL);                                           \
-    snap_catalog_schema_changed();                                             \
+    snap_catalog_mark_meta();                                                  \
     ++gbl_lua_version;                                                         \
     do {                                                                       \
        lua_func_list_free(&get_system_catalog()->lua_##pfx##funcs);                           \

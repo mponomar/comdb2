@@ -6509,6 +6509,8 @@ int comdb2_reload_schemas(void *dbenv, void *inlsn)
      * a truncate holds the bdb write lock it may be waiting for. Requeued after */
     views_cron_clear_queues(1);
     wrlock_schema_lk();
+    /* every table is freed and loaded again */
+    snap_catalog_mark_all();
 retry_tran:
     tran = bdb_tran_begin_flags(thedb->bdb_env, NULL, &bdberr, BDB_TRAN_NOLOG);
     if (tran == NULL) {

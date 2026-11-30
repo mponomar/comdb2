@@ -156,7 +156,7 @@ int do_alter_stripes_int(struct schema_change_type *s)
     /* Replicants do this in scdone_callback.  No table needs its changed_gen
      * bumped: the stripe count only grows, no rows move, and the files an
      * older snapshot reads are all still there. */
-    snap_catalog_schema_changed();
+    snap_catalog_mark_all();
 
     unlock_schema_lk();
 
