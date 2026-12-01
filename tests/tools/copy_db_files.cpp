@@ -44,7 +44,7 @@ int main(int argc, char *argv[])
 {
     cdb2_hndl_tp *cdb2 = NULL;
     char datadir[4096];
-    char c;
+    int c; /* not char: where char is unsigned (aarch64) getopt's -1 became 255 and never matched EOF */
     int rc;
     int err = 0;
 

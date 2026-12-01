@@ -175,11 +175,29 @@ function get_current_lsn
     [[ $debug == "1" ]] && set -x
     typeset func="get_current_lsn"
     typeset tries=$total_tries
-    repeat_command "exec procedure sys.cmd.send(\"flush\")" "flush" "tabs" >/dev/null
-    sleep $sleeptime
-    repeat_command "exec procedure sys.cmd.send(\"flush\")" "flush" "tabs" >/dev/null
-    sleep $sleeptime
-    repeat_command "select lsn from comdb2_transaction_logs(NULL, NULL, 4) limit 1" "get_current_lsn" "tabs"
+    # On the master, so the lsn isn't a lagging replicant's.  flush is synchronous (flush_db()), so no sleeps.
+    repeat_command_master "exec procedure sys.cmd.send(\"flush\")" "flush" "tabs" >/dev/null
+    repeat_command_master "exec procedure sys.cmd.send(\"flush\")" "flush" "tabs" >/dev/null
+    repeat_command_master "select lsn from comdb2_transaction_logs(NULL, NULL, 4) limit 1" "get_current_lsn" "tabs"
+}
+
+# Wait until the physical replicant has caught up with the master: applied what it logged, or truncated what
+# it truncated, so its newest lsn is the master's.  This replaces fixed sleeps before checking the phys-rep.
+# If it doesn't catch up in 20 seconds the caller's own retry loop still runs, as it did after the old sleep.
+function wait_for_physrep
+{
+    [[ $debug == "1" ]] && set -x
+    [[ "$physrep" == 1 ]] || return 0
+    typeset q="select lsn from comdb2_transaction_logs(NULL, NULL, 4) limit 1"
+    typeset master=$(get_master)
+    typeset i src rep
+    for (( i = 0; i < 100; i++ )); do
+        src=$($CDB2SQL_EXE --tabs $CDB2_OPTIONS $DBNAME --host $master "$q" 2>/dev/null)
+        rep=$($CDB2SQL_EXE --tabs $CDB2_OPTIONS $repname --host localhost "$q" 2>/dev/null)
+        [[ -n "$src" && "$src" == "$rep" ]] && return 0
+        sleep 0.2
+    done
+    write_prompt wait_for_physrep "phys-rep is at $rep, master at $src after 20 seconds; going on"
 }
 
 function insert_record
@@ -248,7 +266,7 @@ function assert_comdb2_columns
     done
 
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         tries=$total_tries
         typeset phys_cols=$(get_comdb2_columns_rep)
         write_prompt $func "Assert comdb2_columns on phys-rep is the same"
@@ -279,7 +297,7 @@ function truncate_log
     repeat_command_master "exec procedure sys.cmd.truncate_log(\"$lsn\")" "truncate_log" >/dev/null
     typeset newlsn=$(get_current_lsn)
     write_prompt $func "Current lsn is $newlsn"
-    sleep $sleeptime
+    wait_for_physrep
 }
 
 function rowlocks_command
@@ -338,7 +356,7 @@ function assert_stripe
         stp=$(get_dtastripe)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset tries=$total_tries
         typeset rep=$(get_dtastripe_rep)
         while [[ "$1" != "$rep" ]] ; do 
@@ -380,7 +398,7 @@ function verify_rowlocks
         rlocks=$(get_rowlocks)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset rep=$(get_rowlocks_rep)
         tries=$total_tries
         while [[ "$1" != "$rep" ]]; do
@@ -451,7 +469,7 @@ function assert_time_partitions
         curr_tp=$(get_time_partitions)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset tries=$total_tries
         typeset rep=$(get_time_partitions_rep)
         while [[ "$prev_tp" != "$rep" ]] ; do
@@ -505,7 +523,7 @@ function assert_genid_format
         fmt=$(get_genid_format)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset tries=$total_tries
         typeset rep=$(get_genid_format_rep)
         while [[ "$1" != "$rep" ]] ; do 
@@ -534,7 +552,7 @@ function assert_notable
         r=$?
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         tries=$total_tries
         rep=$($CDB2SQL_EXE -tabs $CDB2_OPTIONS $repname --host localhost "select count(*) from $tbl" 2>/dev/null)
         r=$?
@@ -578,7 +596,7 @@ function assert_stat_compr
         curr_sc=$(stat_compr)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         rep=$(stat_compr_rep)
         tries=$total_tries
         while [[ "$prev_sc" != "$rep" ]] ; do 
@@ -620,7 +638,7 @@ function assert_select_json_extract
         curr_sp=$(select_json_extract)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset rep=$(select_json_extract_rep)
         typeset tries=$total_tries
         while [[ "$prev_sp" != "$rep" ]] ; do 
@@ -665,7 +683,7 @@ function assert_select_myavg
     done
     if [[ "$physrep" == 1 ]]; then
         typeset tries=$total_tries
-        sleep $repsleep
+        wait_for_physrep
         typeset rep=$(select_myavg_rep)
         while [[ "$prev_sp" != "$rep" ]] ; do 
             let tries=tries-1
@@ -707,7 +725,7 @@ function assert_select_sp
         curr_sp=$(select_sp)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         tries=$total_tries
         rep=$(select_sp_rep)
         while [[ "$rep" != "$prev_sp" ]]; do
@@ -762,7 +780,7 @@ function assert_select_t1
         curr_rn=$(select_t1)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         tries=$total_tries
         typeset rep=$(select_t1_rep)
         while [[ "$prev_rn" != "$rep" ]]; do
@@ -809,7 +827,7 @@ function assert_return_number
         curr_rn=$(return_number)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset rep=$(return_number_rep)
         typeset tries=$total_tries
         while [[ "$prev_rn" != "$rep" ]] ; do 
@@ -845,7 +863,7 @@ function assert_select_all_rep
     typeset func="assert_select_all_rep"
     typeset tries=$total_tries
     typeset good=0
-    [[ "$physrep" != 0 ]] && sleep $repsleep
+    [[ "$physrep" != 0 ]] && wait_for_physrep
     while [[ "$physrep" != 0 && "$good" == "0" ]]; do
         typeset sal=$(select_all_int)
         typeset rep=$(select_all_rep)
@@ -882,7 +900,7 @@ function assert_select_all
         curr_sa=$(select_all)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         tries=$total_tries
         typeset rep=$(select_all_rep)
         while [[ "$prev_sa" != "$rep" ]] ; do 
@@ -910,7 +928,7 @@ function assert_count
         chk=$($CDB2SQL_EXE -tabs $CDB2_OPTIONS $DBNAME default "select count(*) from $tbl" 2>/dev/null)
     done
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         typeset tries=$total_tries
         typeset rep=$($CDB2SQL_EXE -tabs $CDB2_OPTIONS $repname --host localhost "select count(*) from $tbl" 2>/dev/null)
         while [[ "$rep" != "$cnt" ]] ; do 
@@ -1403,7 +1421,7 @@ EOF
     lua_sfunc_lsn_1=$(get_current_lsn)
     lua_sfunc_jse_1=$(select_json_extract)
     if [[ "$physrep" == 1 ]]; then
-        sleep $repsleep
+        wait_for_physrep
         write_prompt $func "Selecting json-extract from rep"
         lua_sfunc_rep_1=$(select_json_extract_rep)
         [[ "$lua_sfunc_rep_1" != "$lua_sfunc_jse_1" ]] && failexit $func "rep json-extract output differs"
@@ -1781,7 +1799,7 @@ function setup
 
     if [[ "$physrep" == 1 ]] ; then
         make_phys_rep
-        sleep $repsleep
+        wait_for_physrep
     fi
 
     if [[ "$reader" == 1 ]]; then

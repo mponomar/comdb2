@@ -59,6 +59,9 @@ typedef struct DB_Connection {
     } while (0)
 
 int gbl_physrep_debug = 0;
+/* Test-only, one-shot: hold the apply loop after the next non-commit record until a re-registration is
+ * requested, so the re-registration anchors mid-transaction (phys_rep_tiered's physrep_cksum_anchor_test). */
+int gbl_physrep_hold_mid_txn = 0;
 int gbl_physrep_reconnect_interval = 3600; // force re-registration every hour
 int gbl_physrep_reconnect_penalty = 0;
 int gbl_blocking_physrep = 1;
@@ -819,6 +822,14 @@ static LOG_INFO handle_record(cdb2_hndl_tp *repl_db, LOG_INFO prev_info)
         /* The systable returns the tagged on-disk rectype; is_commit() wants it bare */
         u_int32_t bare_rectype = (u_int32_t)*rectype;
         normalize_rectype(&bare_rectype);
+        if (gbl_physrep_hold_mid_txn && !is_commit(bare_rectype)) {
+            physrep_logmsg(LOGMSG_USER, "%s: physrep_hold_mid_txn: holding at {%u:%u} rectype %u until re-registration\n",
+                           __func__, file, offset, bare_rectype);
+            while (gbl_physrep_hold_mid_txn && !gbl_physrep_force_registration && !stop_physrep_worker)
+                poll(0, 0, 10);
+            gbl_physrep_hold_mid_txn = 0;
+            physrep_logmsg(LOGMSG_USER, "%s: physrep_hold_mid_txn: released at {%u:%u}\n", __func__, file, offset);
+        }
         if (is_commit(bare_rectype)) {
             if (gbl_physrep_debug) {
                 physrep_logmsg(LOGMSG_USER, "%s:%d: Got commit record (lsn %d:%d), going to wait for other nodes to ack\n",

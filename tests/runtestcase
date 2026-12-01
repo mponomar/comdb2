@@ -84,6 +84,13 @@ elif [[ "${DEBUG_PREFIX}" == "valgrind"* ]]; then
     TEST_TIMEOUT=$(($t * 10 + 2))m
 fi
 
+# MAX_TEST_TIMEOUT (e.g. 30m) caps every test's timeout, after the scaling above.  A test that needs longer
+# says so with TEST_TIMEOUT_CAP in its Makefile, which takes the place of MAX_TEST_TIMEOUT for it.
+if [[ -n "$MAX_TEST_TIMEOUT" ]]; then
+    cap=${TEST_TIMEOUT_CAP:-$MAX_TEST_TIMEOUT}
+    (( ${TEST_TIMEOUT%%m} > ${cap%%m} )) && TEST_TIMEOUT=$cap
+fi
+
 SETUP_TIMEOUT=${SETUP_TIMEOUT:-4m}
 
 if [[ -n "$NUMNODESTOUSE" ]] ; then
@@ -112,8 +119,17 @@ call_unsetup() {
     fi
 
     testdb_note "unsetup start"
-    ${TESTSROOTDIR}/unsetup $successful &> >(gawk '{ print strftime("%H:%M:%S>"), $0; fflush(); }' | tee ${TESTDIR}/logs/${DBNAME}.unsetup | cut -c11- | grep "^!" )
+    # unsetup leaves a passing test's dirs and logs for unsetup_step remove, after the last look for cores.
+    UNSETUP_DEFER_REMOVE=1 ${TESTSROOTDIR}/unsetup $successful &> >(gawk '{ print strftime("%H:%M:%S>"), $0; fflush(); }' | tee ${TESTDIR}/logs/${DBNAME}.unsetup | cut -c11- | grep "^!" )
     testdb_note "unsetup end"
+}
+
+# A step of unsetup that call_unsetup deferred (see UNSETUP_STEP in unsetup).
+unsetup_step() {
+    if [[ $COMDB2_UNITTEST == 1 ]] || [[ "$LEAVEDBRUNNING" == "1" ]] ; then
+        return
+    fi
+    UNSETUP_STEP=$1 ${TESTSROOTDIR}/unsetup $successful >> ${TESTDIR}/logs/${DBNAME}.unsetup 2>&1
 }
 
 warn_long_setup() {
@@ -622,10 +638,13 @@ if [[ -z "$cr" ]] ; then
 
     if [[ -n "$cr" ]] ; then
         echo "!$TESTCASE: at unsetup found core ($cr)" | tee -a ${TEST_LOG}
+        # Keep it all, as for a failed test: the nodes' db dirs and logs too.
+        unsetup_step collect
         testdb_end_testcase 5
         exit 1
     fi
 fi
+unsetup_step remove
 testdb_end_testcase $teststatus
 
 DATETIME=$(date +"%Y-%m-%d %H:%M:%S")

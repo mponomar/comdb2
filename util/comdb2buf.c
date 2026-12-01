@@ -423,11 +423,19 @@ int CDB2BUF_FUNC(cdb2buf_gets)(char *out, int lout, COMDB2BUF *sb)
     return ii; /*return string len*/
 }
 
+/* bytes that can be read without touching the socket: pushed back, read ahead, or decrypted by SSL */
 int CDB2BUF_FUNC(cdb2buf_rd_pending)(COMDB2BUF *sb)
 {
-    if (!sb || !sb->ssl)
+    int n;
+    if (!sb)
         return 0;
-    return sslio_pending(sb);
+    n = sb->rhd - sb->rtl;
+#if CDB2BUF_UNGETC
+    n += sb->ungetc_buf_len;
+#endif
+    if (sb->ssl)
+        n += sslio_pending(sb);
+    return n;
 }
 
 /* returns num items read || <0 for error*/

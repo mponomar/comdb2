@@ -782,7 +782,10 @@ int check_sql_client_disconnect(struct sqlclntstate *clnt, char *file, int line)
 {
     if (gbl_watchdog_disable_at_start)
         return 0;
-    if (gbl_epoch_time && (gbl_epoch_time - clnt->last_check_time > 5)) {
+    /* The watchdog stops updating gbl_epoch_time once we are exiting, so the 5s throttle would never
+       let this check run again: a query whose client is gone (sqlwriter_trickle: sleep(30) after a
+       failed heartbeat) then ran to the end and clean exit aborted after exitalarmsec. */
+    if (gbl_epoch_time && (gbl_epoch_time - clnt->last_check_time > 5 || db_is_exiting())) {
         clnt->last_check_time = gbl_epoch_time;
         if (!gbl_notimeouts && peer_dropped_connection(clnt)) {
             logmsg(LOGMSG_INFO, "Peer dropped connection %s:%d\n", file, line);

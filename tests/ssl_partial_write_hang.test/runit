@@ -19,4 +19,13 @@ SSL_MODE=ALLOW cdb2sql ${CDB2_OPTIONS} $dbnm --host $host "EXEC PROCEDURE sys.cm
 
 wait
 
+# The server's write is still stalled (15s) after the client gives up.  Wait for it to finish before
+# unsetup stops the db: clean exit waits for that thread and aborts after exitalarmsec.
+for (( i = 0; i < 60; i++ )); do
+    n=$(SSL_MODE=ALLOW cdb2sql --tabs ${CDB2_OPTIONS} $dbnm --host $host "select count(*) from comdb2_connections where sql like 'SELECT SLEEP(1) FROM GENERATE_SERIES%'")
+    [[ "$n" == "0" ]] && break
+    sleep 1
+done
+[[ "$n" == "0" ]] || echo "stalled query still running on $host after 60s"
+
 diff expected actual

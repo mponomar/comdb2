@@ -135,10 +135,14 @@ fi
 ddcount=`grep -c DEADLOCK $mlog`
 rr=$(cdb2sql -s --tabs ${CDB2_OPTIONS} $dbnm --host ${master} "select value from comdb2_tunables where name='reorder_idx_writes'")
 
+# Without reordering the count depends on how much the updaters overlap, i.e. on the machine: 116 on a
+# loaded macOS docker run (just over the old 100), vs 0 with reordering.  Ask only for clearly more than
+# reordering gets.
+noreorder_min=40
 if [[ $DBNAME == *"noreordergenerated"* ]] ; then
     assertres $rr "OFF"
-    if [[ $ddcount -lt 100 ]] ; then
-        failexit 'no reorder expected to get more than 100 deadlocks for this test'
+    if [[ $ddcount -lt $noreorder_min ]] ; then
+        failexit "no reorder expected to get at least $noreorder_min deadlocks for this test, got $ddcount"
     fi
 else
     assertres $rr "ON"

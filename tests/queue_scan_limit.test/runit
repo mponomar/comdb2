@@ -39,7 +39,10 @@ init_with_queue_ondisk_header off
 init_with_queue_compr off
 init_with_queue_persistent_sequence off
 EOF
-${COMDB2_EXE} $db --lrl ${DBDIR}/${db}.lrl >${DBDIR}/logs/$db.restart 2>&1 &
+# --pidfile as setup does: unsetup waits for the pid in it to exit before it frees the db's port in pmux.
+# Left holding the pid killed above, unsetup freed the port while this db was still exiting on it, and pmux
+# gave it to the next local db in c1 (qinit), which failed to bind.
+${COMDB2_EXE} $db --lrl ${DBDIR}/${db}.lrl --pidfile ${TMPDIR}/${DBNAME}.pid >${DBDIR}/logs/$db.restart 2>&1 &
 hi=0
 while :; do
     one=$(cdb2sql ${CDB2_OPTIONS} --tabs $db $default "select 1")

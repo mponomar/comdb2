@@ -11,6 +11,9 @@ SSH="ssh -o StrictHostKeyChecking=no"
 TMPDIR=${TMPDIR:-/tmp}
 CDB2SQL_EXE=${CDB2SQL_EXE:-/opt/bb/bin/cdb2sql}
 TEST_TIMEOUT=${TEST_TIMEOUT:-60m}
+# How long the writers keep going after the paused node is continued. Until that node is coherent the cluster
+# keeps every log it still needs, so unbounded writers can fill the disk (~20GB per node on a slow machine).
+WRITE_AFTER_CONT=${LOGFILL_WRITE_AFTER_CONT:-120}
 declare -a sigstopmachs
 declare -a clnt_pids
 
@@ -67,6 +70,7 @@ function waitforcoherency {
     local c=$(incoherent_count)
     local mc=$(get_master_count)
     master=$(get_master)
+    local stop_writers_at=$((SECONDS + WRITE_AFTER_CONT))
     while [[ -z $c ]] || [[ $c -gt 0 ]] || [[ -z $mc ]] || [[ $mc -ne 1 ]] || [[ -z $master ]] ; do
         echo -e '\n\n\n'
         echo $(date)
@@ -75,6 +79,10 @@ function waitforcoherency {
         $CDB2SQL_EXE --tabular $db @$master '@send bdb cluster'
         echo -e '\n\n\n'
         sleep 5
+        if [[ ${#clnt_pids[@]} -gt 0 && $SECONDS -ge $stop_writers_at ]]; then
+            echo "still not coherent ${WRITE_AFTER_CONT}s after continuing: stopping the writers"
+            kill_cdb2sqls
+        fi
         master=$(get_master)
         mc=$(get_master_count)
         c=$(incoherent_count)
@@ -84,7 +92,6 @@ function waitforcoherency {
     echo "done waiting for $db cluster to become coherent (incoherent-count:$c master-count:$mc master:$master)"
     $CDB2SQL_EXE --tabular $db @$master 'select * from comdb2_cluster'
     $CDB2SQL_EXE --tabular $db @$master '@send bdb cluster'
-    $CDB2SQL_EXE --tabular $db @$master 'select count(*) from t1'
     sleep 5
 }
 
@@ -132,8 +139,9 @@ function pauseandrestart {
 
 function kill_cdb2sqls {
     for pid in ${clnt_pids[@]}; do
-        kill -9 $pid
+        kill -9 $pid 2>/dev/null
     done
+    clnt_pids=()
 }
 
 function runit {
@@ -150,6 +158,10 @@ function runit {
     waitforcoherency
 
     kill_cdb2sqls
+
+    # Just for the log, after the writers stop: with them still going, counting a table that has taken inserts
+    # for the whole catch-up can outlast the test.
+    timeout 60 $CDB2SQL_EXE --tabular $db @$master 'select count(*) from t1'
 
     trace Success
 }

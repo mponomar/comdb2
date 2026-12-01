@@ -1471,6 +1471,8 @@ function revconn_latency()
     typeset tnode=$1
     typeset failed=0
     typeset cored=0
+    typeset slow=0
+    typeset queries=0
 
     TESTDIR=${TESTDIR:-${PWD}/test_${TESTID}}
     TMPDIR=${TMPDIR:-${TESTDIR}/tmp}
@@ -1493,12 +1495,16 @@ function revconn_latency()
         done
         wait $bpid
 
+        # One slow query on a busy machine is noise; the latency bug this guards against made every query slow.
         if [[ $count -gt 5 ]]; then
-            echo "Took more than 0.5 seconds to return, count is $count"
-            failed=1
+            let slow=slow+1
+            echo "Took more than 0.5 seconds to return, count is $count, slow queries $slow"
+            [[ $slow -ge 3 ]] && failed=1
         fi
+        let queries=queries+1
         now=$(date +%s)
     done
+    echo "revconn_latency against $tnode: $slow of $queries queries took more than 0.5 seconds"
 
     if [[ "$failed" == 1 ]]; then
         cleanFailExit "revconn_latency took too long to return against $tnode"
@@ -2501,8 +2507,10 @@ function physrep_skip_noop_truncation_test
     # Keep the log advancing so each physrep re-registers with a non-commit
     # record at its end-of-log.
     rm -f $stopfile
+    # Also stop when runit is gone ($$ is still runit's pid in the subshell): a cleanFailExit leaves no
+    # stopfile, and a writer that outlives runit holds runtestcase's log pipe open, so the test never ends.
     (
-        while [[ ! -f $stopfile ]]; do
+        while [[ ! -f $stopfile ]] && kill -0 $$ 2>/dev/null; do
             $CDB2SQL_EXE $CDB2_OPTIONS $DBNAME default \
                 "insert into ckskipnoop select * from generate_series(1, 50)" >/dev/null 2>&1
             sleep 1
@@ -2640,7 +2648,7 @@ function physrep_cksum_anchor_check
 {
     local name=$1 node=$2 logfile=$3
     local matchmsg="Found match at"
-    local before match matchline lsn rec rectype gen prevcksum srcgen tries cnt c acks start
+    local before match matchline lsn rec rectype gen prevcksum srcgen tries cnt c holds start
     # rectypes the commit-only rule could anchor on (txn_auto.h, rep_record.c)
     local commit_types="10 11 15 16 18 19 150 151"
 
@@ -2648,15 +2656,16 @@ function physrep_cksum_anchor_check
     while : ; do
         before=$(egrep -c "$matchmsg" $logfile)
 
-        # A clustered physrep parks on commits awaiting acks; fire right after one to land mid-transaction.
-        # "Got ACKs" is only logged under physrep_debug, which this test's lrl enables.
-        if egrep -q "Got ACKs" $logfile; then
-            acks=$(egrep -c "Got ACKs" $logfile)
-            start=$SECONDS
-            while [[ $(egrep -c "Got ACKs" $logfile) -eq $acks && $((SECONDS-start)) -lt 15 ]]; do
-                sleep 0.2
-            done
-        fi
+        # Land the re-registration mid-transaction deterministically: physrep_hold_mid_txn holds the apply loop
+        # after its next non-commit record until a re-registration is requested.  (A clustered physrep parks on
+        # commits awaiting acks, so firing at a random moment nearly always anchors on a commit.)
+        holds=$(egrep -c "physrep_hold_mid_txn: holding" $logfile)
+        $CDB2SQL_EXE --admin ${CDB2_OPTIONS} --host $node $name "put tunable physrep_hold_mid_txn 1"
+        start=$SECONDS
+        while [[ $(egrep -c "physrep_hold_mid_txn: holding" $logfile) -eq $holds ]]; do
+            [[ $((SECONDS-start)) -gt 60 ]] && cleanFailExit "$name on $node never held mid-transaction"
+            sleep 0.2
+        done
         $CDB2SQL_EXE --admin ${CDB2_OPTIONS} --host $node $name "exec procedure sys.cmd.send('physrep_force_registration')"
 
         cnt=0

@@ -124,9 +124,12 @@ ddcount=`grep -c DEADLOCK $mlog`
 
 #adjust to account for additional work done in basic_inserts
 limit=250
+# Without reordering the count depends on how much the inserters overlap, i.e. on the machine: 163 on a
+# loaded macOS docker run, vs 7 with reordering.  Ask only for clearly more than reordering gets.
+noreorder_min=50
 if [[ $DBNAME == *"noreordergenerated"* ]] ; then
-    if [[ $ddcount -lt $limit ]] ; then
-        failexit 'no reorder expected to get more than $limit deadlocks for this test'
+    if [[ $ddcount -lt $noreorder_min ]] ; then
+        failexit "no reorder expected to get at least $noreorder_min deadlocks for this test, got $ddcount"
     fi
 else
     if [[ $ddcount -gt $limit ]] ; then

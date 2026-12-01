@@ -11185,6 +11185,7 @@ int bdb_set_sc_start_lsn(tran_type *tran, const char *table, void *plsn,
 {
     int rc;
     int started_our_own_transaction = 0;
+    int retries = 0;
     char key[LLMETA_IXLEN] = {0};
     struct llmeta_schema_change_type schema_change;
     uint8_t *p_buf = (uint8_t *)key, *p_buf_end = (p_buf + LLMETA_IXLEN);
@@ -11195,9 +11196,10 @@ int bdb_set_sc_start_lsn(tran_type *tran, const char *table, void *plsn,
     DB_LSN tmplsn;
     uint8_t *p_data_buf, *p_data_buf_end;
 
+retry:
     *bdberr = BDBERR_NOERROR;
 
-    if (tran == NULL) {
+    if (tran == NULL || started_our_own_transaction) {
         started_our_own_transaction = 1;
         tran = bdb_tran_begin(llmeta_bdb_state->parent, NULL, bdberr);
         if (tran == NULL) {
@@ -11231,7 +11233,8 @@ int bdb_set_sc_start_lsn(tran_type *tran, const char *table, void *plsn,
         logmsg(LOGMSG_ERROR, "%s: llmeta_db_lsn_data_type_put returns NULL\n",
                __func__);
         *bdberr = BDBERR_BADARGS;
-        return -1;
+        rc = -1;
+        goto done;
     }
 
     rc = bdb_get_sc_start_lsn(tran, table, &oldlsn, bdberr);
@@ -11270,10 +11273,23 @@ done:
                        __func__, __LINE__, rc, *bdberr);
             }
         } else {
-            int arc;
-            arc = bdb_tran_abort(llmeta_bdb_state->parent, tran, bdberr);
-            if (arc)
+            /* Parallel schema changes write llmeta at the same time, so this can be the deadlock victim
+               (seen in sc_parallel_logicalsc): retry it, as the other llmeta setters do, rather than fail
+               the schema change.  Abort with our own bdberr so the caller sees the real error. */
+            int deadlock = (*bdberr == BDBERR_DEADLOCK);
+            int abdberr, arc;
+            arc = bdb_tran_abort(llmeta_bdb_state->parent, tran, &abdberr);
+            if (arc) {
                 rc = arc;
+                *bdberr = abdberr;
+            } else if (deadlock && ++retries < gbl_maxretries) {
+                int dp = gbl_llmeta_deadlock_poll;
+                if (dp > 1)
+                    poll(NULL, 0, rand() % dp);
+                goto retry;
+            } else if (deadlock) {
+                logmsg(LOGMSG_ERROR, "%s: too much contention, %d retries\n", __func__, retries);
+            }
         }
     }
     return rc;

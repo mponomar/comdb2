@@ -4136,7 +4136,24 @@ int handle_remsql_request(comdb2_appsock_arg_t *arg)
         }
 
         if (rc == FDB_NOERR) {
-            /* we need to read the header again, waiting here */
+            /* we need to read the header again, waiting here.  The client db keeps this connection
+               cached and may never drop it, so wait in 1s slices and give up when we are exiting:
+               clean exit waits for this thread, and blocked in read it aborted after exitalarmsec. */
+            int exiting = 0;
+            while (!cdb2buf_rd_pending(sb)) {
+                struct pollfd pfd = {.fd = cdb2buf_fileno(sb), .events = POLLIN};
+                int prc = poll(&pfd, 1, 1000);
+                if (prc > 0 || (prc < 0 && errno != EINTR))
+                    break; /* readable, dropped or failed: cdb2buf_gets reports it */
+                if (db_is_exiting()) {
+                    exiting = 1;
+                    break;
+                }
+            }
+            if (exiting) {
+                rc = FDB_NOERR;
+                break;
+            }
             rc = cdb2buf_gets(line, sizeof(line), sb);
             if (rc < 0) {
                 /* I/O error */

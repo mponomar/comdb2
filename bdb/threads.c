@@ -93,7 +93,7 @@ static inline int try_set(int *thread_running)
 
 void *memp_trickle_thread(void *arg)
 {
-    unsigned int time;
+    long long time;
     bdb_state_type *bdb_state;
     static int memp_trickle_thread_running = 0;
     int nwrote;
@@ -122,7 +122,7 @@ void *memp_trickle_thread(void *arg)
         BDB_READLOCK("memp_trickle_thread");
 
         /* time is in usecs, memptricklemsecs is in msecs */
-        time = bdb_state->attr->memptricklemsecs * 1000;
+        time = bdb_state->attr->memptricklemsecs * 1000LL;
 
     again:
         rc = bdb_state->dbenv->memp_trickle(
@@ -140,9 +140,13 @@ void *memp_trickle_thread(void *arg)
 
         BDB_RELLOCK();
 
-        if (db_is_exiting())
-            break;
-        usleep(time);
+        /* Sleep in slices of at most 1s: clean exit waits for this (generic) thread, and with a long
+           memptricklemsecs (logarchive.test: an hour) it would sit out exitalarmsec and abort. */
+        while (time > 0 && !db_is_exiting()) {
+            long long slice = time < 1000000 ? time : 1000000;
+            usleep(slice);
+            time -= slice;
+        }
     }
 
     bdb_thread_event(bdb_state, BDBTHR_EVENT_DONE);

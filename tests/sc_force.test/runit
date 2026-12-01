@@ -25,9 +25,14 @@ EOF
 
 cdb2sql --tabs ${CDB2_OPTIONS} $dbnm --host $master "exec procedure sys.cmd.send('flush')" 
 
-# Calculate free space percentage after populating
+# Calculate free space percentage after populating, on the master: it checks sc_headroom against its own disk,
+# which needn't be this machine's (e.g. docker nodes whose dbs are on volumes, and a client on a bind mount).
 dbdir="${TESTDIR}/${dbnm}"
-df_output=$(df -P "$dbdir" | tail -1)
+if [[ -n "$CLUSTER" ]]; then
+    df_output=$(ssh -n -o StrictHostKeyChecking=no $master "df -P $dbdir" | tail -1)
+else
+    df_output=$(df -P "$dbdir" | tail -1)
+fi
 total_blocks=$(echo "$df_output" | awk '{print $2}')
 avail_blocks=$(echo "$df_output" | awk '{print $4}')
 pct_free=$((avail_blocks * 100 / total_blocks))

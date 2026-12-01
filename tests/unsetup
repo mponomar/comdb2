@@ -7,7 +7,9 @@ set -x
 
 [[ $COMDB2_UNITTEST == 1 ]] && exit 0
 
-echo "!$TESTCASE: stopping"
+# UNSETUP_STEP (set by runtestcase after it has looked for cores) runs just one deferred step: 'remove' deletes a
+# passing test's db dirs and trims its logs, 'collect' copies the nodes' db dirs into this one.
+[[ -z "$UNSETUP_STEP" ]] && echo "!$TESTCASE: stopping"
 TESTDIR=${TESTDIR:-${PWD}/test_${TESTID}}
 TMPDIR=${TMPDIR:-${TESTDIR}/tmp}
 
@@ -84,6 +86,9 @@ core_all_nodes() {
 
 tail_and_error_file() {
     fl=$1
+    # KEEP_PASSED_LOGS=1 keeps a passing test's .testcase log whole, e.g. to see where a slow test spends its
+    # time. The nodes' .db logs are still trimmed: they can be huge.
+    [[ "$KEEP_PASSED_LOGS" == "1" && "$fl" == *.testcase ]] && return
     if [ `wc -l $fl | cut -d' ' -f1` -lt 20 ] ; then
         return
     fi
@@ -93,44 +98,28 @@ tail_and_error_file() {
     mv tail.txt $fl # override with partial content
 }
 
-cleanup_cluster() {    
-    local deregister_db_port="pgrep pmux > /dev/null && (exec 3<>/dev/tcp/localhost/${pmux_port}; echo del comdb2/replication/${DBNAME} >&3 )"
-    local dbport
-    if [[ -z "$CLUSTER" ]] || [[ `echo $CLUSTER | grep $HOSTNAME ` ]]; then
-        dbport=`${TESTSROOTDIR}/tools/send_msg_port.sh -h $HOSTNAME "get comdb2/replication/${DBNAME}" ${pmux_port}`
-        echo "deregistering $DBNAME (port $dbport) from $HOSTNAME pmux:$pmux_port"
-        eval $deregister_db_port
+# Copy $node's db dir and logs into the local db dir, to look at.
+collect_node_dir() {
+    local node=$1
+    echo copy $node:${DBDIR} content locally to $DBDIR/$node/ for investigation
+    mkdir -p $DBDIR/$node/
+    # from the next line, scp may result in a an extra copy of the core
+    scp -r -o StrictHostKeyChecking=no $node:${DBDIR} $DBDIR/$node/ &
+    scp -r -o StrictHostKeyChecking=no $node:${TESTDIR}/var/log/cdb2/${DBNAME}* $DBDIR/$node/ &
+}
+
+# A passing test's db dir on $node, unless it has a core.
+remove_node_dir() {
+    local node=$1
+    ssh -n -o StrictHostKeyChecking=no $node "find ${DBDIR} | grep -q core || rm -rf ${DBDIR} $TMPDIR/${DBNAME}" &
+    if [ "$CLEANUPDBDIR" == "2" ] ; then
+        ssh -n -o StrictHostKeyChecking=no $node "rm -f $TESTDIR/${DBNAME}.db ${TMPDIR}/${DBNAME}.* ${TMPDIR}/cdb2/${DBNAME}.* ${TESTDIR}/var/log/cdb2/${DBNAME}.*" &
     fi
+}
 
-    local node
-    for node in ${CLUSTER}; do
-        if [ $node == $HOSTNAME ] ; then
-            continue
-        fi
-        dbport=`${TESTSROOTDIR}/tools/send_msg_port.sh -h $node "get comdb2/replication/${DBNAME}" ${pmux_port}`
-        echo "deregistering $DBNAME (port $dbport) from $node pmux:$pmux_port"
-        ssh -n -o StrictHostKeyChecking=no $node "${deregister_db_port}"
-        if [ "x$DBDIR" == "x" ] ; then 
-            continue
-        fi
-
-        if [ "$successful" != "1" ] ; then 
-            echo copy $node:${DBDIR} content locally to $DBDIR/$node/ for investigation
-            mkdir $DBDIR/$node/
-            # from the next line, scp may result in a an extra copy of the core
-            scp -r -o StrictHostKeyChecking=no $node:${DBDIR} $DBDIR/$node/ &
-            scp -r -o StrictHostKeyChecking=no $node:${TESTDIR}/var/log/cdb2/${DBNAME}* $DBDIR/$node/ &
-        elif [ "$CLEANUPDBDIR" != "0" ] ; then 
-            ssh -n -o StrictHostKeyChecking=no $node "find ${DBDIR} | grep -q core || rm -rf ${DBDIR} $TMPDIR/${DBNAME}" &
-            if [ "$CLEANUPDBDIR" == "2" ] ; then 
-                ssh -n -o StrictHostKeyChecking=no $node "rm -f $TESTDIR/${DBNAME}.db ${TMPDIR}/${DBNAME}.* ${TMPDIR}/cdb2/${DBNAME}.* ${TESTDIR}/var/log/cdb2/${DBNAME}.*" &
-            fi
-        fi
-    done
-    wait
-
-    # the local node always has a copy of DBDIR even if not part of cluster
-    if [ "$CLEANUPDBDIR" != "0" ] && [ "$successful" == "1" ] && [ "x$DBDIR" != "x" ] ; then 
+# A passing test's local db dir (unless it has a core), and with CLEANUPDBDIR=2 its test dir, trimming its logs.
+remove_local_dir() {
+    if [ "$CLEANUPDBDIR" != "0" ] && [ "$successful" == "1" ] && [ "x$DBDIR" != "x" ] ; then
         find ${DBDIR} | grep -q core || rm -rf ${DBDIR} ${TMPDIR}/${DBNAME}
         if [ "$CLEANUPDBDIR" == "2" ] ; then
             rm -f ${TESTDIR}/var/log/cdb2/${DBNAME}.* `find $TESTDIR/${TESTCASE}.test/* | grep -v Makefile`
@@ -147,12 +136,65 @@ cleanup_cluster() {
     fi
 }
 
+# The other nodes of the cluster.
+other_nodes() {
+    local node
+    for node in ${CLUSTER}; do
+        [ $node == $HOSTNAME ] || echo $node
+    done
+}
+
+# With UNSETUP_DEFER_REMOVE=1 a passing test's dirs stay until runtestcase, having found no cores, runs
+# UNSETUP_STEP=remove: a core dumped while the db was stopping then leaves everything to look at.
+cleanup_cluster() {    
+    local deregister_db_port="pgrep pmux > /dev/null && (exec 3<>/dev/tcp/localhost/${pmux_port}; echo del comdb2/replication/${DBNAME} >&3 )"
+    local dbport
+    if [[ -z "$CLUSTER" ]] || [[ `echo $CLUSTER | grep $HOSTNAME ` ]]; then
+        dbport=`${TESTSROOTDIR}/tools/send_msg_port.sh -h $HOSTNAME "get comdb2/replication/${DBNAME}" ${pmux_port}`
+        echo "deregistering $DBNAME (port $dbport) from $HOSTNAME pmux:$pmux_port"
+        eval $deregister_db_port
+    fi
+
+    local node
+    for node in $(other_nodes); do
+        dbport=`${TESTSROOTDIR}/tools/send_msg_port.sh -h $node "get comdb2/replication/${DBNAME}" ${pmux_port}`
+        echo "deregistering $DBNAME (port $dbport) from $node pmux:$pmux_port"
+        ssh -n -o StrictHostKeyChecking=no $node "${deregister_db_port}"
+        if [ "x$DBDIR" == "x" ] ; then 
+            continue
+        fi
+
+        if [ "$successful" != "1" ] ; then 
+            collect_node_dir $node
+        elif [ "$CLEANUPDBDIR" != "0" ] && [ "$UNSETUP_DEFER_REMOVE" != "1" ] ; then 
+            remove_node_dir $node
+        fi
+    done
+    wait
+
+    # the local node always has a copy of DBDIR even if not part of cluster
+    [ "$UNSETUP_DEFER_REMOVE" == "1" ] || remove_local_dir
+}
+
+# A command for the db on $node (as unsetup stops it), timed.  Each runs to the end: a command the client gives
+# up on goes on in the db, the "exit" that follows waits for it, and after exitalarmsec (10s, see setup) the db
+# aborts and dumps core.  E.g. flush after a test leaves a big dirty cache (logfill's 1G takes minutes on a
+# loaded machine), or stat while a replicant is still applying a big transaction (largetxn).
+UNSETUP_CMD_TIMEOUT=${UNSETUP_CMD_TIMEOUT:-${UNSETUP_FLUSH_TIMEOUT:-300}}
+send_node() {
+    local node=$1 cmd=$2 start=$SECONDS rc
+    timeout --kill-after=5s ${UNSETUP_CMD_TIMEOUT}s cdb2sql ${CDB2_OPTIONS} $DBNAME --host $node "exec procedure sys.cmd.send('$cmd')"
+    rc=$?
+    echo "send $cmd to $node: rc $rc in $((SECONDS - start))s"
+    [[ $rc == 124 || $rc == 137 ]] && echo "send $cmd to $node still going after ${UNSETUP_CMD_TIMEOUT}s: its exit may stall"
+}
+
 flush_node() {
     local node=$1
-    timeout --kill-after=5s 10s cdb2sql ${CDB2_OPTIONS} $DBNAME --host $node 'exec procedure sys.cmd.send("flush")'
+    send_node $node flush
     sleep 1
-    timeout --kill-after=5s 10s cdb2sql ${CDB2_OPTIONS} $DBNAME --host $node 'exec procedure sys.cmd.send("stat")'
-    timeout --kill-after=5s 10s cdb2sql ${CDB2_OPTIONS} $DBNAME --host $node 'exec procedure sys.cmd.send("reql events off")'
+    send_node $node stat
+    send_node $node "reql events off"
 }
 
 
@@ -244,7 +286,28 @@ unsetup_db() {
     cleanup_cluster
 }
 
-unsetup_db
+case "$UNSETUP_STEP" in
+    remove)
+        if [ "$CLEANUPDBDIR" != "0" ] && [ "$successful" == "1" ] && [ "x$DBDIR" != "x" ] ; then
+            for node in $(other_nodes); do
+                remove_node_dir $node
+            done
+            wait
+        fi
+        remove_local_dir
+        ;;
+    collect)
+        if [ "x$DBDIR" != "x" ] ; then
+            for node in $(other_nodes); do
+                collect_node_dir $node
+            done
+            wait
+        fi
+        ;;
+    *)
+        unsetup_db
+        ;;
+esac
 
 if [ -n "${SECONDARY_DB_PREFIX}" ] ; then
     # setup secondary db for the test, if specified

@@ -33,6 +33,9 @@ function lockstat_machine
             pid=$!
         fi
         let opcnt=opcnt+1
+        # Per lockstat, as simple_insert does: not reset, cnt summed every lockstat that outlived a 1s poll,
+        # so a busy node "deadlocked" once those added up to $timeout.
+        cnt=0
 
         while [[ $cnt -lt $timeout ]]; do
             sleep 1

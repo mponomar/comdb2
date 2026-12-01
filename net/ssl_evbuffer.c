@@ -207,8 +207,10 @@ int wr_ssl_evbuffer(struct ssl_data *ssl_data, struct evbuffer *wr_buf)
     if (debug_switch_stall_ssl_write() && debug_switch_newsql_response_is_row()) {
         logmsg(LOGMSG_WARN, "Stalling SSL_write...\n");
         int *pstall = dlsym(RTLD_NEXT, "__partial_write_stall");
+        /* Long enough for the client to time out (~5s), short enough for ssl_partial_write_hang to wait
+           for it to end: the thread sleeping here holds up clean exit (was 60s: abort at exitalarmsec). */
         if (pstall != NULL)
-            *pstall = 60;
+            *pstall = 15;
         debug_switch_set_stall_ssl_write(0);
     }
 #endif
