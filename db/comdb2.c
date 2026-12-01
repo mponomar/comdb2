@@ -6572,7 +6572,7 @@ retry_tran:
         abort();
     }
 
-    rc = llmeta_load_timepart(thedb, timepart_str);
+    rc = timepart_views_reload(thedb, timepart_str);
     free(timepart_str);
     if (rc) {
         logmsg(LOGMSG_ERROR, "could not load time partitions\n");

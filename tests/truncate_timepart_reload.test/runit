@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+bash -n "$0" || exit 1
+
+# A log truncate reloads the time partitions (comdb2_reload_schemas).  Every
+# node must keep one time partition scheduler, its partitions must match
+# llmeta, and the master's queued rollout events must be for the partitions
+# after the truncate.  Before the fix, every reload started another
+# timepart_cron scheduler, the old one kept the events queued before the
+# reload, and views_lk was initialized again while other threads used it.
+# offline.testopts runs it all with online_recovery off.
+
+source ${TESTSROOTDIR}/tools/runit_common.sh
+source ${TESTSROOTDIR}/tools/cluster_utils.sh
+
+nodes=${CLUSTER:-$(hostname)}
+
+function failexit
+{
+    echo "Failed: $1"
+    exit 1
+}
+
+function sql_on
+{
+    $CDB2SQL_EXE ${CDB2_OPTIONS} -tabs $DBNAME --host $1 "$2"
+}
+
+function sql_master
+{
+    sql_on $master "$1"
+}
+
+function current_lsn
+{
+    sql_master "exec procedure sys.cmd.send('flush')" >/dev/null
+    sql_master "select lsn from comdb2_transaction_logs(NULL, NULL, 4) limit 1"
+}
+
+function truncate_to
+{
+    echo "Truncating to $1"
+    sql_master "exec procedure sys.cmd.truncate_log(\"$1\")" || failexit "truncate_log $1"
+    for node in $nodes; do
+        tries=0
+        until sql_on $node "select 1" >/dev/null 2>&1; do
+            let tries=tries+1
+            [[ $tries -ge 60 ]] && failexit "$node not up after truncate"
+            sleep 1
+        done
+    done
+}
+
+# wait until "$2" returns "$3" on node $1; replicants truncate after the
+# master returns, and the master requeues its events from the watchdog
+function wait_for
+{
+    local node=$1 query=$2 want=$3 what=$4 out tries=0
+    while :; do
+        out=$(sql_on $node "$query")
+        [[ "$out" == "$want" ]] && return
+        let tries=tries+1
+        [[ $tries -ge 30 ]] && failexit "$what: $node returned '$out' for \"$query\", expected '$want'"
+        sleep 1
+    done
+}
+
+# $1: the partitions every node must have, in name order, one per line
+function check
+{
+    local want=$1 what=$2
+    for node in $nodes; do
+        wait_for $node "select count(*) from comdb2_cron_schedulers where name = 'timepart_cron'" 1 "$what: schedulers"
+        wait_for $node "select name from comdb2_timepartitions order by name" "$want" "$what: partitions"
+    done
+    # the events of the current scheduler are for the partitions there are now;
+    # events queued for an undone partition are gone from every scheduler
+    for p in p q; do
+        if echo "$want" | grep -qx $p; then
+            wait_for $master "select count(*) > 0 from comdb2_timepartevents where arg1 = '$p'" 1 "$what: events of $p"
+        else
+            wait_for $master "select count(*) from comdb2_cron_events where arg1 = '$p'" 0 "$what: events of $p"
+        fi
+    done
+}
+
+master=$(getmaster)
+[[ -z "$master" ]] && failexit "no master"
+
+PART="partitioned by time period 'daily' retention 3 start '2030-01-01'"
+
+sql_master "create table p(a int) $PART" || failexit "create p"
+check "p" "start"
+
+for iter in 1 2 3; do
+    # undo a create
+    lsn=$(current_lsn)
+    sql_master "create table q(a int) $PART" || failexit "create q"
+    check "p
+q" "iteration $iter: after create"
+    truncate_to $lsn
+    check "p" "iteration $iter: after truncating away the create"
+
+    # undo a drop
+    lsn=$(current_lsn)
+    sql_master "drop table p" || failexit "drop p"
+    check "" "iteration $iter: after drop"
+    truncate_to $lsn
+    check "p" "iteration $iter: after truncating away the drop"
+done
+
+# the reloaded partition still works
+sql_master "insert into p values(1)" || failexit "insert"
+wait_for $master "select count(*) from p" 1 "insert after truncate"
+
+echo "Success"

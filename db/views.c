@@ -41,6 +41,7 @@
 #include "sc_util.h"
 #include "bdb_int.h"
 #include "sqlanalyze.h"
+#include "comdb2_atomic.h"
 #define VIEWS_MAX_RETENTION 1000
 #ifdef COMDB2_TEST
 #include <unistd.h>
@@ -195,7 +196,7 @@ char *timepart_event_describe(sched_if_t *_, cron_event_t *event)
 }
 
 /**
- * Initialize the views
+ * Initialize the views, once at startup
  *
  */
 timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str)
@@ -235,6 +236,38 @@ timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str
     free(views);
 
     return dbenv->cat.timepart_views;
+}
+
+/**
+ * Replace the views with the ones in llmeta, for comdb2_reload_schemas().
+ * views_lk and the scheduler stay: other threads use them.  Queued events
+ * find their view by name and source id when they run, so the old views can
+ * go.  Caller holds the schema write lock, and has loaded the tables.
+ *
+ */
+int timepart_views_reload(struct dbenv *dbenv, const char *views_str)
+{
+    timepart_views_t *views, *old;
+
+    /* registers the shards of the new tables; takes views_lk itself */
+    views = views_create_all_views(views_str);
+    if (!views)
+        return -1;
+
+    Pthread_rwlock_wrlock(&views_lk);
+    old = dbenv->cat.timepart_views;
+    dbenv->cat.timepart_views = views;
+    gbl_views_gen++;
+    Pthread_rwlock_unlock(&views_lk);
+
+    /* the tables that pointed at the old view names are gone */
+    timepart_views_free(old);
+
+    /* the queued events were for the views before the reload: the watchdog
+     * requeues them from the reloaded views if this node is the master */
+    XCHANGE32(gbl_trigger_timepart, 1);
+
+    return 0;
 }
 
 static int _get_preemptive_rolltime(timepart_view_t *view)

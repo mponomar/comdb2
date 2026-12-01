@@ -123,6 +123,12 @@ extern int gbl_debug_sleep_in_rollout;
 timepart_views_t *timepart_views_init(struct dbenv *dbenv, const char *views_str);
 
 /**
+ * Replace the views with the ones in views_str (comdb2_reload_schemas)
+ *
+ */
+int timepart_views_reload(struct dbenv *dbenv, const char *views_str);
+
+/**
  * Process a cson command
  *
  * Format:
