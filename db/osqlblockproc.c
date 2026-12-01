@@ -2015,11 +2015,11 @@ static int _resume_sc_multiddl_txn_finalize(struct ireq *iq, int downgraded)
                iq->sc_resume_2pc->dist_txnid);
     }
 
-    unlock_schema_lk();
-    iq->sc_locked = 0;
+    sc_test_delay_before_logical_commit();
 
-    rc = trans_commit_logical(iq, iq->sc_logical_tran, gbl_myhostname, 0, 1,
-                            NULL, 0, NULL, 0);
+    /* releases the schema lock after the commit: a snapshot that saw the
+     * change before would start before it */
+    rc = trans_commit_logical_unlock_sc(iq, iq->sc_logical_tran, gbl_myhostname, 0, 1, NULL, 0, NULL, 0);
     if (replication_only_error_code(rc)) {
         logmsg(LOGMSG_WARN, "%s: trans_commit_logical failed to replicate\n", __func__);
     } else if (rc) {

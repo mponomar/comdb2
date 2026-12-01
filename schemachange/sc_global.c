@@ -439,6 +439,15 @@ int sc_abort_timepart(void)
     return n;
 }
 
+void sc_test_delay_before_logical_commit(void)
+{
+    if (gbl_test_sc_delay_before_logical_commit) {
+        logmsg(LOGMSG_INFO, "%s: sleeping %ds before the schema change commits\n", __func__,
+               gbl_test_sc_delay_before_logical_commit);
+        sleep(gbl_test_sc_delay_before_logical_commit);
+    }
+}
+
 void sc_assert_clear(const char *func, int line)
 {
     Pthread_mutex_lock(&schema_change_in_progress_mutex);

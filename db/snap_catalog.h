@@ -43,7 +43,9 @@ void snap_catalog_started(struct sqlclntstate *clnt);
 /* Mark what a schema change changes on the catalog of every snapshot: then
  * each reads it from llmeta as of its start LSN at its next statement.  Mark
  * with the schema lock held for write until the change commits, or after
- * the commit.  Marking more than changed only costs a read. */
+ * the commit.  Marking more than changed only costs a read.  A mark also
+ * forgets the LSN of the last schema change, until
+ * snap_catalog_sc_committed() gives it. */
 /* the tables of these names (NULL: none), and the views and lua functions */
 void snap_catalog_mark_tables(const char *name1, const char *name2);
 /* the views and lua functions */
@@ -53,6 +55,13 @@ void snap_catalog_mark_all(void);
 /* what a schema change of this scdone type (scdone_t) changes, given the
  * name of its table and, for a rename, the new name */
 void snap_catalog_mark_scdone(int type, const char *table, const char *newname);
+
+/* The schema change marked under the schema write lock committed at this
+ * LSN, the commit LSN a snapshot that starts after it starts from.  Call
+ * before releasing the lock.  Without it, the first snapshot to start after
+ * the change takes the commit LSN at that time, which can be later: a
+ * snapshot whose start LSN is between the two reads all its tables. */
+void snap_catalog_sc_committed(unsigned int file, unsigned int offset);
 
 /* Make clnt->dbtran.snap_catalog the tables as of the modsnap start LSN.
  * Sets *id to the id of the catalog, or to 0 if the snapshot sees the

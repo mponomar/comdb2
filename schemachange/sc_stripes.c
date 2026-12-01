@@ -158,15 +158,21 @@ int do_alter_stripes_int(struct schema_change_type *s)
      * older snapshot reads are all still there. */
     snap_catalog_mark_all();
 
-    unlock_schema_lk();
-
     if ((rc = bdb_llog_scdone_tran(thedb->bdb_env, change_stripe, phys_tran,
                                    NULL, 0, &bdberr)) != 0) {
         logmsg(LOGMSG_ERROR, "morestripe: couldn't write scdone record\n");
+        unlock_schema_lk();
         return SC_INTERNAL_ERROR;
     }
 
-    rc = trans_commit(&iq, sc_logical_tran, gbl_myhostname);
+    /* the schema lock until the commit: a snapshot that saw the new stripes
+     * before would start before them */
+    iq.sc_locked = 1;
+    rc = trans_commit_unlock_sc(&iq, sc_logical_tran, gbl_myhostname);
+    if (iq.sc_locked) {
+        unlock_schema_lk();
+        iq.sc_locked = 0;
+    }
     if (rc) {
         logmsg(LOGMSG_ERROR, "morestripe: couldn't commit rename trans\n");
         return SC_FAILED_TRANSACTION;

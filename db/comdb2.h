@@ -2259,6 +2259,9 @@ int trans_commit_adaptive(struct ireq *iq, void *trans, char *source_host);
 int trans_commit_logical(struct ireq *iq, void *trans, char *source_host,
                          int timeoutms, int adaptive, void *blkseq, int blklen,
                          void *blkkey, int blkkeylen);
+int trans_commit_logical_unlock_sc(struct ireq *iq, void *trans, char *source_host, int timeoutms, int adaptive,
+                                   void *blkseq, int blklen, void *blkkey, int blkkeylen);
+int trans_commit_unlock_sc(struct ireq *iq, void *trans, char *source_host);
 int trans_abort(struct ireq *iq, void *trans);
 int trans_abort_priority(struct ireq *iq, void *trans, int *priority);
 int trans_abort_logical(struct ireq *iq, void *trans, void *blkseq, int blklen,

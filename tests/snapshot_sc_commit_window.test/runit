@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+bash -n "$0" || exit 1
+
+# A snapshot that sees a schema change must have started after its commit.
+# The master used to release the schema lock of a schema change before the
+# transaction that carries it committed; a snapshot that started in between
+# saw the new tables from a start LSN before the change.  The tunable
+# test_sc_delay_before_logical_commit holds the master just before that
+# commit.  A snapshot started then must either wait for the commit, or see
+# the tables as they were.
+#
+# The scdone record is written in the schema change's transaction, before
+# its commit: a snapshot that sees the new tables must start after it.
+
+dbname=$1
+DELAY=6
+# DB_llog_scdone is 10002; the log tags it by adding thousands (utxnid,
+# checksum of the previous record)
+SCDONE="rectype >= 10000 and rectype % 1000 = 2"
+
+master=$(cdb2sql ${CDB2_OPTIONS} --tabs ${dbname} default "select host from comdb2_cluster where is_master = 'Y'")
+target="default"
+[[ -n "${CLUSTER}" ]] && target="--host ${master}"
+SQL="cdb2sql ${CDB2_OPTIONS} ${dbname} ${target}"
+
+failexit() {
+    echo "FAIL: $1"
+    $SQL "put tunable test_sc_delay_before_logical_commit 0" >/dev/null
+    exit 1
+}
+
+for t in t1 t2; do
+    $SQL "create table $t(i int, j int)" >/dev/null || failexit "create $t"
+    $SQL "insert into $t values(1,1),(2,2),(3,3)" >/dev/null || failexit "insert $t"
+done
+
+# lsn_num {file:offset}: a number that orders LSNs
+lsn_num() {
+    local f o
+    IFS=': ' read f o <<< "$(tr -d '{}' <<< "$1")"
+    echo $(( f * 4294967296 + o ))
+}
+
+# check <case> <ddl> <query> <new>: start a snapshot while the schema change
+# waits to commit; <new> is a pattern for the output of <query> after the
+# change
+check() {
+    local name=$1 ddl=$2 q=$3 new=$4
+
+    $SQL "put tunable test_sc_delay_before_logical_commit ${DELAY}" >/dev/null || failexit "set the delay"
+    $SQL "$ddl" > out.ddl.$name 2>&1 &
+    local ddlpid=$!
+    # the schema change finalizes, then waits before its commit
+    sleep 2
+    kill -0 $ddlpid 2>/dev/null || failexit "$name: the schema change was done before the snapshot started"
+
+    $SQL --tabs - > out.$name 2>&1 <<SQL
+begin
+select comdb2_snapshot_lsn()
+select 'last' as last
+$q
+commit
+SQL
+    wait $ddlpid || { cat out.ddl.$name; failexit "$name: schema change failed"; }
+    $SQL "put tunable test_sc_delay_before_logical_commit 0" >/dev/null
+
+    local snap=$(grep -v '\] rc 0$' out.$name | head -1)
+    local got=$(sed -n '/^last$/,$p' out.$name | sed 1d | grep -v '\] rc 0$')
+    local scdone=$($SQL --tabs "select lsnfile || ':' || lsnoffset from comdb2_transaction_logs where ${SCDONE} order by lsnfile desc, lsnoffset desc limit 1")
+    [[ "$snap" == \{*\} && -n "$scdone" ]] || { cat out.$name; failexit "$name: no snapshot LSN ($snap) or scdone LSN ($scdone)"; }
+    local after=0
+    [[ $(lsn_num "$snap") -gt $(lsn_num "$scdone") ]] && after=1
+    echo "$name: snapshot starts at $snap, scdone at {$scdone}, after=$after"
+
+    if [[ "$got" == $new ]]; then
+        [[ $after == 1 ]] || failexit "$name: the snapshot starts before the schema change commits but sees it: $got"
+    elif [[ $after == 1 ]]; then
+        failexit "$name: the snapshot starts after the schema change but does not see it: $got"
+    fi
+}
+
+check alter "alter table t1 add column k int" "select * from t1 order by i" $'1\t1\tNULL\n2\t2\tNULL\n3\t3\tNULL'
+check drop "drop table t2" "select * from t2 order by i" '*no such table*'
+
+echo "SUCCESS"

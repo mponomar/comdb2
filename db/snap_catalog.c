@@ -154,8 +154,9 @@ struct snap_catalog {
 static pthread_mutex_t snap_list_lk = PTHREAD_MUTEX_INITIALIZER;
 static struct snap_catalog *snap_list;
 
-/* every committed schema change is before sc_lsn; unknown while
- * sc_lsn_known is 0 */
+/* every committed schema change committed at or before sc_lsn: a snapshot
+ * that starts at or after it sees them all.  Unknown while sc_lsn_known is
+ * 0 */
 static pthread_mutex_t sc_lsn_lk = PTHREAD_MUTEX_INITIALIZER;
 static int sc_lsn_known;
 static unsigned int sc_lsn_file, sc_lsn_offset;
@@ -171,10 +172,22 @@ static void forget_sc_lsn(void)
     Pthread_mutex_unlock(&sc_lsn_lk);
 }
 
+void snap_catalog_sc_committed(unsigned int file, unsigned int offset)
+{
+    Pthread_mutex_lock(&sc_lsn_lk);
+    /* known: no mark since the last time, so no schema change to place */
+    if (!sc_lsn_known) {
+        sc_lsn_file = file;
+        sc_lsn_offset = offset;
+        sc_lsn_known = 1;
+    }
+    Pthread_mutex_unlock(&sc_lsn_lk);
+}
+
 /* Return 1 if a schema change may have committed after the LSN.  Call with
  * the schema lock held for read: a schema change that made sc_lsn unknown
- * committed before it released the lock, so the commit LSN now is after
- * it. */
+ * committed before it released the lock, so the commit LSN now is after it
+ * (snap_catalog_sc_committed() gives its own). */
 static int sc_after_lsn(uint32_t file, uint32_t offset)
 {
     Pthread_mutex_lock(&sc_lsn_lk);

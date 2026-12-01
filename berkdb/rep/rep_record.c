@@ -138,6 +138,7 @@ static void return_processor(DB_ENV *dbenv, struct __recovery_processor *rp);
 
 
 extern int bdb_purge_logical_transactions(void *statearg, DB_LSN *trunclsn);
+extern void snap_catalog_sc_committed(unsigned int file, unsigned int offset);
 extern int set_commit_context(unsigned long long context, uint32_t *generation,
 	void *plsn, void *args, unsigned int rectype);
 extern int gbl_berkdb_verify_skip_skipables;
@@ -5159,6 +5160,10 @@ processor_thd(struct thdpool *pool, void *work, void *thddata, int op)
 		Pthread_mutex_unlock(&rp->ltrans->lk);
 
 		if (rp->has_schema_lock) {
+			/* a snapshot that starts after the unlock starts at or
+			 * after this commit */
+			snap_catalog_sc_committed(rp->commit_lsn.file,
+			    rp->commit_lsn.offset);
 			unlock_schema_lk();
 			rp->has_schema_lock = 0;
 		}
@@ -6047,6 +6052,9 @@ err:
 	}
 
 	if (ret == 0 && (lflags & DB_TXN_SCHEMA_LOCK)) {
+		/* a snapshot that starts after the unlock starts at or after
+		 * this commit */
+		snap_catalog_sc_committed(rctl->lsn.file, rctl->lsn.offset);
 		unlock_schema_lk();
 	}
 

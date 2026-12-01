@@ -6141,21 +6141,10 @@ add_blkseq:
                         if (!iq->errstat.errstr[0])
                             snprintf(iq->errstat.errstr, ERRSTAT_STR_SZ, "distributed schema change aborted");
                     }
-                    if (iq->sc_locked) {
-                        unlock_schema_lk();
-                        iq->sc_locked = 0;
-                    }
-                    /* a prepared participant gave up: its abort restored the sc_list, marked may_vote before the
-                     * finalize; its resume resolves with the coordinator */
-                    if (dist_ddl_abort > 0) {
-                        if (gbl_debug_exit_participant_after_give_up) {
-                            thedb->bdb_env->dbenv->log_flush(thedb->bdb_env->dbenv, NULL);
-                            logmsg(LOGMSG_FATAL, "%s exiting participant after giving up %s on debug tunable\n",
-                                   __func__, iq->sorese->dist_txnid);
-                            _exit(1);
-                        }
-                        disttxn_ddl_keep_for_resume(iq);
-                    }
+                    sc_test_delay_before_logical_commit();
+                    /* the schema lock until the schema change commits:
+                     * a snapshot that saw it before would start before it */
+                    int sc_logical_committed = 0;
                     if (iq->sc_logical_tran) {
                         /* disttxn_ddl_committed reads the commit lsn */
                         iq->commit_file = iq->commit_offset = 0;
@@ -6173,7 +6162,26 @@ add_blkseq:
                             trans_abort_logical(iq, iq->sc_logical_tran, NULL, 0, NULL, 0);
                             irc = -1;
                         } else
-                            irc = trans_commit_logical(iq, iq->sc_logical_tran, gbl_myhostname, 0, 1, NULL, 0, NULL, 0);
+                            irc = trans_commit_logical_unlock_sc(iq, iq->sc_logical_tran, gbl_myhostname, 0, 1, NULL, 0,
+                                                                 NULL, 0);
+                        sc_logical_committed = 1;
+                    }
+                    if (iq->sc_locked) {
+                        unlock_schema_lk();
+                        iq->sc_locked = 0;
+                    }
+                    /* a prepared participant gave up: its abort restored the sc_list, marked may_vote before the
+                     * finalize; its resume resolves with the coordinator */
+                    if (dist_ddl_abort > 0) {
+                        if (gbl_debug_exit_participant_after_give_up) {
+                            thedb->bdb_env->dbenv->log_flush(thedb->bdb_env->dbenv, NULL);
+                            logmsg(LOGMSG_FATAL, "%s exiting participant after giving up %s on debug tunable\n",
+                                   __func__, iq->sorese->dist_txnid);
+                            _exit(1);
+                        }
+                        disttxn_ddl_keep_for_resume(iq);
+                    }
+                    if (sc_logical_committed) {
                         if (irc == 0 && dist_ddl && !backed_out && iq->sorese->is_participant &&
                             gbl_debug_fail_ddl_prepare == DDL_2PC_FAULT_FAIL_COMMIT_WAIT) {
                             /* as a failed replicant wait */
@@ -6520,14 +6528,12 @@ add_blkseq:
                     }
                     iq->sc_tran = NULL;
                 }
-                if (iq->sc_locked) {
-                    unlock_schema_lk();
-                    iq->sc_locked = 0;
-                }
+                if (iq->tranddl)
+                    sc_test_delay_before_logical_commit();
                 /* TODO: private blkseq with rowlocks? */
-                rc = trans_commit_logical(
-                    iq, trans, gbl_myhostname, 0, 1, buf_fstblk,
-                    p_buf_fstblk - buf_fstblk + sizeof(int), bskey, bskeylen);
+                /* releases the schema lock after the commit, see above */
+                rc = trans_commit_logical_unlock_sc(iq, trans, gbl_myhostname, 0, 1, buf_fstblk,
+                                                    p_buf_fstblk - buf_fstblk + sizeof(int), bskey, bskeylen);
 
                 if (hascommitlock) {
                     Pthread_rwlock_unlock(&commit_lock);

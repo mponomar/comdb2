@@ -89,6 +89,7 @@
 
 #include "sc_callbacks.h"
 #include "views.h"
+#include "snap_catalog.h"
 #include "logmsg.h"
 #include "reqlog.h"
 #include "time_accounting.h"
@@ -840,8 +841,13 @@ void log_max_wr_logbytes_exceeded(struct ireq *iq)
            tag, iq->written_logbytes_count, gbl_max_wr_logbytes_per_txn, from);
 }
 
+/* release_schema_lk: the commit of the top-level transaction of a request.
+ * unlock_sc: release the schema lock of the request (iq->sc_locked) after the
+ * commit, before waiting for the replicants: the schema change is visible
+ * only once it is committed (snap_catalog.c). */
 static int trans_commit_int(struct ireq *iq, void *trans, char *source_host, int timeoutms, int adaptive, int logical,
-                            void *blkseq, int blklen, void *blkkey, int blkkeylen, int release_schema_lk, int nowait)
+                            void *blkseq, int blklen, void *blkkey, int blkkeylen, int release_schema_lk, int unlock_sc,
+                            int nowait)
 {
     int rc;
     db_seqnum_type ss;
@@ -887,7 +893,10 @@ static int trans_commit_int(struct ireq *iq, void *trans, char *source_host, int
                __func__, __LINE__, rc);
     }
 
-    if (release_schema_lk && iq->sc_locked) {
+    if (unlock_sc && iq->sc_locked) {
+        /* snapshots that start after the unlock start after the commit */
+        if (rc == 0)
+            snap_catalog_sc_committed(s->file, s->offset);
         unlock_schema_lk();
         iq->sc_locked = 0;
     }
@@ -960,7 +969,24 @@ int trans_commit_logical(struct ireq *iq, void *trans, char *source_host, int ti
                          int blklen, void *blkkey, int blkkeylen)
 {
     int wait = bdb_trans_should_wait(trans);
-    return trans_commit_int(iq, trans, source_host, timeoutms, adaptive, 1, blkseq, blklen, blkkey, blkkeylen, 0,
+    return trans_commit_int(iq, trans, source_host, timeoutms, adaptive, 1, blkseq, blklen, blkkey, blkkeylen, 0, 0,
+                            !wait);
+}
+
+/* Wait for the replicants after a commit that releases the schema lock of
+ * the request: bdb_trans_should_wait() only skips the wait under the schema
+ * lock, and trans_commit_int() waits after releasing it */
+static int unlock_sc_should_wait(struct ireq *iq, void *trans)
+{
+    return iq->sc_locked || bdb_trans_should_wait(trans);
+}
+
+/* trans_commit_logical(), then release the schema lock of the request */
+int trans_commit_logical_unlock_sc(struct ireq *iq, void *trans, char *source_host, int timeoutms, int adaptive,
+                                   void *blkseq, int blklen, void *blkkey, int blkkeylen)
+{
+    int wait = unlock_sc_should_wait(iq, trans);
+    return trans_commit_int(iq, trans, source_host, timeoutms, adaptive, 1, blkseq, blklen, blkkey, blkkeylen, 0, 1,
                             !wait);
 }
 
@@ -968,23 +994,30 @@ int trans_commit_logical(struct ireq *iq, void *trans, char *source_host, int ti
 int trans_commit(struct ireq *iq, void *trans, char *source_host)
 {
     int wait = bdb_trans_should_wait(trans);
-    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 0, !wait);
+    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 0, 0, !wait);
+}
+
+/* trans_commit(), then release the schema lock of the request */
+int trans_commit_unlock_sc(struct ireq *iq, void *trans, char *source_host)
+{
+    int wait = unlock_sc_should_wait(iq, trans);
+    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 0, 1, !wait);
 }
 
 int trans_commit_timeout(struct ireq *iq, void *trans, char *source_host, int timeoutms)
 {
-    return trans_commit_int(iq, trans, source_host, timeoutms, 0, 0, NULL, 0, NULL, 0, 0, 0);
+    return trans_commit_int(iq, trans, source_host, timeoutms, 0, 0, NULL, 0, NULL, 0, 0, 0, 0);
 }
 
 int trans_commit_adaptive(struct ireq *iq, void *trans, char *source_host)
 {
     int wait = bdb_trans_should_wait(trans);
-    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 1, !wait);
+    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 1, 1, !wait);
 }
 
 int trans_commit_nowait(struct ireq *iq, void *trans, char *source_host)
 {
-    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 0, 1);
+    return trans_commit_int(iq, trans, source_host, -1, 1, 0, NULL, 0, NULL, 0, 0, 0, 1);
 }
 
 int trans_abort_logical(struct ireq *iq, void *trans, void *blkseq, int blklen, void *seqkey, int seqkeylen)

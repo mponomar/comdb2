@@ -1334,6 +1334,9 @@ REGISTER_TUNABLE("views_cron_restart_wait_secs",
 REGISTER_TUNABLE("test_views_lk_hold_ms",
                  "On becoming master, hold views_lk as a reader for this many ms. Testing only. (Default: 0)",
                  TUNABLE_INTEGER, &gbl_test_views_lk_hold_ms, INTERNAL, NULL, NULL, NULL, NULL);
+REGISTER_TUNABLE("test_sc_delay_before_logical_commit",
+                 "Delay in seconds before the master commits the transaction of a finalized schema change",
+                 TUNABLE_INTEGER, &gbl_test_sc_delay_before_logical_commit, INTERNAL, NULL, NULL, NULL, NULL);
 REGISTER_TUNABLE("throttlesqloverlog",
                  "On a full queue of SQL requests, dump the current thread "
                  "pool this often (in secs). (Default: 5sec)",
