@@ -3076,6 +3076,10 @@ REGISTER_TUNABLE("test_sc_abort_before_downgrade_ms",
 REGISTER_TUNABLE("test_sc_finalize_pause_ms",
                  "Test only: pause this long between finalizing schema changes and committing them (Default: 0)",
                  TUNABLE_INTEGER, &gbl_test_sc_finalize_pause_ms, EXPERIMENTAL | INTERNAL, NULL, NULL, NULL, NULL);
+REGISTER_TUNABLE("test_lua_func_scdone_pause_ms",
+                 "Test only: pause this long in a lua function create/drop between changing llmeta and logging the "
+                 "scdone (Default: 0)",
+                 TUNABLE_INTEGER, &gbl_test_lua_func_scdone_pause_ms, EXPERIMENTAL | INTERNAL, NULL, NULL, NULL, NULL);
 
 REGISTER_TUNABLE("dohsql_joins", "Enable to support joins in parallel sql execution (default: on)", TUNABLE_BOOLEAN,
                  &gbl_dohsql_joins, 0, NULL, NULL, NULL, NULL);

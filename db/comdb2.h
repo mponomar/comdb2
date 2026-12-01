@@ -2189,8 +2189,8 @@ int llmeta_dump_mapping(struct dbenv *dbenv);
 int llmeta_dump_mapping_table_tran(void *tran, struct dbenv *dbenv,
                                    const char *table, int err);
 int llmeta_dump_mapping_table(struct dbenv *dbenv, const char *table, int err);
-int llmeta_load_lua_sfuncs();
-int llmeta_load_lua_afuncs();
+int llmeta_load_lua_sfuncs(tran_type *tran);
+int llmeta_load_lua_afuncs(tran_type *tran);
 int backend_open(struct dbenv *dbenv);
 int backend_open_tran(struct dbenv *dbenv, tran_type *tran, uint32_t flags);
 int open_bdb_env(struct dbenv *dbenv);

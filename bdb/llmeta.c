@@ -10083,8 +10083,7 @@ static int kv_del_by_value(tran_type *tran, void *k, size_t klen, void *v,
         }
         void *fndv;
         int flen;
-        rc = bdb_lite_exact_var_fetch(llmeta_bdb_state, fndk, &fndv, &flen,
-                                      bdberr);
+        rc = bdb_lite_exact_var_fetch_tran(llmeta_bdb_state, tran, fndk, &fndv, &flen, bdberr);
         if (rc || *bdberr != BDBERR_NOERROR) {
             return -1;
         }
@@ -10094,8 +10093,7 @@ static int kv_del_by_value(tran_type *tran, void *k, size_t klen, void *v,
         }
         free(fndv);
         uint8_t nxt[LLMETA_IXLEN];
-        rc = bdb_lite_fetch_keys_fwd(llmeta_bdb_state, fndk, nxt, 1, &fnd,
-                                     bdberr);
+        rc = bdb_lite_fetch_keys_fwd_tran(llmeta_bdb_state, tran, fndk, nxt, 1, &fnd, bdberr);
         memcpy(fndk, nxt, sizeof(fndk));
     }
     return rc;
@@ -10190,7 +10188,7 @@ static int bdb_llmeta_get_lua_sfunc_flags(tran_type *tran, char *func, int *flag
 
     return rc;
 }
-static int bdb_llmeta_add_lua_sfunc_flag(char *name, int *flags, int *bdberr)
+static int bdb_llmeta_add_lua_sfunc_flag(tran_type *tran, char *name, int *flags, int *bdberr)
 {
     union {
         struct sfunc_key skey;
@@ -10200,9 +10198,9 @@ static int bdb_llmeta_add_lua_sfunc_flag(char *name, int *flags, int *bdberr)
     u.skey.key = htonl(LLMETA_LUA_SFUNC_FLAG);
     strncpy0(u.skey.func_name, name, sizeof(u.skey.func_name));
 
-    return kv_put(NULL, &u, flags, sizeof(flags), bdberr);
+    return kv_put(tran, &u, flags, sizeof(flags), bdberr);
 }
-static int bdb_llmeta_del_lua_sfunc_flag(char *func, int *bdberr)
+static int bdb_llmeta_del_lua_sfunc_flag(tran_type *tran, char *func, int *bdberr)
 {
     union {
         struct sfunc_key skey;
@@ -10212,7 +10210,7 @@ static int bdb_llmeta_del_lua_sfunc_flag(char *func, int *bdberr)
     u.skey.key = htonl(LLMETA_LUA_SFUNC_FLAG);
     strncpy0(u.skey.func_name, func, sizeof(u.skey.func_name));
 
-    return kv_del(NULL, &u, bdberr);
+    return kv_del(tran, &u, bdberr);
 }
 
 // scalar lua function names
@@ -10244,15 +10242,15 @@ int bdb_llmeta_get_lua_sfuncs(void *sfuncs, int *bdberr)
     return bdb_llmeta_get_lua_sfuncs_tran(NULL, sfuncs, bdberr);
 }
 
-int bdb_llmeta_add_lua_sfunc(char *name, int *flag, int *bdberr)
+int bdb_llmeta_add_lua_sfunc(tran_type *tran, char *name, int *flag, int *bdberr)
 {
-    return bdb_llmeta_add_lua_sfunc_flag(name, flag, bdberr) ||
-           bdb_kv_put(NULL, LLMETA_LUA_SFUNC, name, strlen(name) + 1, bdberr);
+    return bdb_llmeta_add_lua_sfunc_flag(tran, name, flag, bdberr) ||
+           bdb_kv_put(tran, LLMETA_LUA_SFUNC, name, strlen(name) + 1, bdberr);
 }
-int bdb_llmeta_del_lua_sfunc(char *name, int *bdberr)
+int bdb_llmeta_del_lua_sfunc(tran_type *tran, char *name, int *bdberr)
 {
-    return bdb_llmeta_del_lua_sfunc_flag(name, bdberr) ||
-           bdb_kv_del_by_value(NULL, LLMETA_LUA_SFUNC, name, strlen(name) + 1, bdberr);
+    return bdb_llmeta_del_lua_sfunc_flag(tran, name, bdberr) ||
+           bdb_kv_del_by_value(tran, LLMETA_LUA_SFUNC, name, strlen(name) + 1, bdberr);
 }
 
 // aggregate lua function names
@@ -10280,13 +10278,13 @@ int bdb_llmeta_get_lua_afuncs(void *afuncs, int *bdberr)
     return bdb_llmeta_get_lua_afuncs_tran(NULL, afuncs, bdberr);
 }
 
-int bdb_llmeta_add_lua_afunc(char *name, int *flag, int *bdberr)
+int bdb_llmeta_add_lua_afunc(tran_type *tran, char *name, int *flag, int *bdberr)
 {
-    return bdb_kv_put(NULL, LLMETA_LUA_AFUNC, name, strlen(name) + 1, bdberr);
+    return bdb_kv_put(tran, LLMETA_LUA_AFUNC, name, strlen(name) + 1, bdberr);
 }
-int bdb_llmeta_del_lua_afunc(char *name, int *bdberr)
+int bdb_llmeta_del_lua_afunc(tran_type *tran, char *name, int *bdberr)
 {
-    return bdb_kv_del_by_value(NULL, LLMETA_LUA_AFUNC, name, strlen(name) + 1, bdberr);
+    return bdb_kv_del_by_value(tran, LLMETA_LUA_AFUNC, name, strlen(name) + 1, bdberr);
 }
 
 /*

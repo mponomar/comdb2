@@ -2408,12 +2408,12 @@ int genid_contains_time(bdb_state_type *bdb_state);
 
 int bdb_llmeta_get_lua_sfuncs(void *sfuncs, int *bdberr);
 int bdb_llmeta_get_lua_sfuncs_tran(tran_type *tran, void *sfuncs, int *bdberr);
-int bdb_llmeta_add_lua_sfunc(char *, int *, int *bdberr);
-int bdb_llmeta_del_lua_sfunc(char *, int *bdberr);
+int bdb_llmeta_add_lua_sfunc(tran_type *, char *, int *, int *bdberr);
+int bdb_llmeta_del_lua_sfunc(tran_type *, char *, int *bdberr);
 int bdb_llmeta_get_lua_afuncs(void *afuncs, int *bdberr);
 int bdb_llmeta_get_lua_afuncs_tran(tran_type *tran, void *afuncs, int *bdberr);
-int bdb_llmeta_add_lua_afunc(char *, int *, int *bdberr);
-int bdb_llmeta_del_lua_afunc(char *, int *bdberr);
+int bdb_llmeta_add_lua_afunc(tran_type *, char *, int *, int *bdberr);
+int bdb_llmeta_del_lua_afunc(tran_type *, char *, int *bdberr);
 
 /* IO smoke test */
 int bdb_watchdog_test_io(bdb_state_type *bdb_state);

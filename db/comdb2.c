@@ -2135,7 +2135,7 @@ char **afuncs = NULL;
         while (*func) {                                                                                                \
             int bdberr;                                                                                                \
             int flags = 0;                                                                                             \
-            int rc = bdb_llmeta_add_lua_##pfx##func(*func, &flags, &bdberr);                                           \
+            int rc = bdb_llmeta_add_lua_##pfx##func(NULL, *func, &flags, &bdberr);                                           \
             if (rc) {                                                                                                  \
                 logmsg(LOGMSG_ERROR, "could not add sql lua " #pfx "func:%s to llmeta\n", *func);                      \
                 return -1;                                                                                             \
@@ -2146,11 +2146,11 @@ char **afuncs = NULL;
         }                                                                                                              \
     } while (0)
 
-#define llmeta_load_lua_funcs(pfx)                                             \
+#define llmeta_load_lua_funcs(tran, pfx)                                       \
     do {                                                                       \
         int bdberr = 0;                                                        \
-        int rc = bdb_llmeta_get_lua_##pfx##funcs(                              \
-            &get_system_catalog()->lua_##pfx##funcs, &bdberr);                                \
+        int rc = bdb_llmeta_get_lua_##pfx##funcs_tran(                         \
+            tran, &get_system_catalog()->lua_##pfx##funcs, &bdberr);           \
         if (rc) {                                                              \
             logmsg(LOGMSG_ERROR, "bdb_llmeta_get_lua_" #pfx "funcs bdberr:%d\n",\
                     bdberr);                                                   \
@@ -2177,9 +2177,9 @@ char **afuncs = NULL;
         return found;                                                          \
     } while (0)
 
-int llmeta_load_lua_sfuncs() { llmeta_load_lua_funcs(s); }
+int llmeta_load_lua_sfuncs(tran_type *tran) { llmeta_load_lua_funcs(tran, s); }
 
-int llmeta_load_lua_afuncs() { llmeta_load_lua_funcs(a); }
+int llmeta_load_lua_afuncs(tran_type *tran) { llmeta_load_lua_funcs(tran, a); }
 
 /* the lua sql functions sqlite registers: those of the snapshot, if any */
 void get_sfuncs(listc_t * funcs)

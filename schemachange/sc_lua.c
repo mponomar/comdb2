@@ -1,4 +1,5 @@
 #include <string.h>
+#include <poll.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -766,71 +767,158 @@ int finalize_default_cons(struct schema_change_type *sc)
 // -----------------
 // LUA SQL FUNCTIONS
 // -----------------
-/* Before the list changes: a snapshot that sees the new list must build its
- * catalog (snap_catalog.c).  The master finalizes under the schema lock,
- * before the commit, as for a table; a replicant has already called it in
- * scdone_callback(). */
-#define reload_lua_funcs(type, pfx)                                            \
+/* Re-read a lua function list from llmeta through tran, which must see the
+ * change: the master's schema change tran, or the replicant's scdone
+ * callback tran.  Snapshots that started before must keep reading the list
+ * as of their start (snap_catalog.c): mark them first.  Called under the
+ * schema write lock. */
+#define reload_lua_funcs(tran, type, pfx)                                      \
     BDB_BUMP_DBOPEN_GEN(type, NULL);                                           \
     snap_catalog_mark_meta();                                                  \
     ++gbl_lua_version;                                                         \
     do {                                                                       \
-       lua_func_list_free(&get_system_catalog()->lua_##pfx##funcs);                           \
-       return llmeta_load_lua_##pfx##funcs();                                  \
+        lua_func_list_free(&get_system_catalog()->lua_##pfx##funcs);           \
+        return llmeta_load_lua_##pfx##funcs(tran);                             \
     } while (0)
 
-int reload_lua_sfuncs()
+int reload_lua_sfuncs(tran_type *tran)
 {
-    reload_lua_funcs(lua_sfunc, s);
+    reload_lua_funcs(tran, lua_sfunc, s);
 }
 
-int reload_lua_afuncs()
+int reload_lua_afuncs(tran_type *tran)
 {
-    reload_lua_funcs(lua_afunc, a);
+    reload_lua_funcs(tran, lua_afunc, a);
 }
 
-// clang-format off
-#define finalize_lua_func(pfx)                                                 \
-    do {                                                                       \
-        int rc = reload_lua_##pfx##funcs();                                    \
-        if (rc != 0) return rc;                                                \
-        int bdberr;                                                            \
-        return bdb_llog_luafunc(thedb->bdb_env, lua_##pfx##func, 0, &bdberr);  \
-    } while (0)
+int gbl_test_lua_func_scdone_pause_ms = 0;
 
-// clang-format on
-int finalize_lua_sfunc(struct schema_change_type *unused)
+static int lua_func_exists(struct schema_change_type *sc)
 {
-    finalize_lua_func(s);
+    struct catalog *cat = get_system_catalog();
+    listc_t *funcs = IS_SFUNC(sc) ? (listc_t *)&cat->lua_sfuncs : (listc_t *)&cat->lua_afuncs;
+    struct lua_func_t *func;
+    LISTC_FOR_EACH(funcs, func, lnk)
+    {
+        if (strcmp(func->name, sc->spname) == 0)
+            return 1;
+    }
+    return 0;
 }
 
-int finalize_lua_afunc(struct schema_change_type *unused)
+/* The llmeta change, the reload of the list and the scdone go in one
+ * transaction.  A replicant applies it under the schema lock and reloads the
+ * list in its scdone callback before a snapshot can start after it.  With
+ * the scdone in a later transaction of its own, a snapshot starting between
+ * the two built the old list, and the scdone then changed it under the
+ * snapshot's next statement; and a master that died between the two left
+ * the replicants with the old list.  Called under the schema write lock. */
+static int lua_func_change_tran(struct schema_change_type *sc, tran_type *tran)
 {
-    finalize_lua_func(a);
+    int add = sc->kind == SC_ADD_SFUNC || sc->kind == SC_ADD_AFUNC;
+    int sfunc = IS_SFUNC(sc);
+    int bdberr = 0;
+    int rc;
+
+    /* the parser checked, but against the list as of the prepare */
+    if (lua_func_exists(sc) == add) {
+        sc_errf(sc, "lua %s function %s %s\n", sfunc ? "scalar" : "aggregate", sc->spname,
+                add ? "already exists" : "does not exist");
+        return SC_INTERNAL_ERROR;
+    }
+
+    logmsg(LOGMSG_DEBUG, "%s -- %s lua sql %cfunc:%s\n", __func__, add ? "adding" : "dropping", sfunc ? 's' : 'a',
+           sc->spname);
+    if (sfunc)
+        rc = add ? bdb_llmeta_add_lua_sfunc(tran, sc->spname, &sc->lua_func_flags, &bdberr)
+                 : bdb_llmeta_del_lua_sfunc(tran, sc->spname, &bdberr);
+    else
+        rc = add ? bdb_llmeta_add_lua_afunc(tran, sc->spname, &sc->lua_func_flags, &bdberr)
+                 : bdb_llmeta_del_lua_afunc(tran, sc->spname, &bdberr);
+    if (rc) {
+        sc_errf(sc, "failed to %s lua function %s in llmeta, rc %d bdberr %d\n", add ? "add" : "drop", sc->spname, rc,
+                bdberr);
+        return SC_BDB_ERROR;
+    }
+
+    /* backout_schema_changes() reloads the list if the transaction aborts */
+    sc->already_finalized = 1;
+    rc = sfunc ? reload_lua_sfuncs(tran) : reload_lua_afuncs(tran);
+    if (rc) {
+        sc_errf(sc, "failed to reload lua functions, rc %d\n", rc);
+        return SC_INTERNAL_ERROR;
+    }
+
+    if (gbl_test_lua_func_scdone_pause_ms > 0) {
+        logmsg(LOGMSG_USER, "%s: pausing %d ms before the scdone\n", __func__, gbl_test_lua_func_scdone_pause_ms);
+        poll(NULL, 0, gbl_test_lua_func_scdone_pause_ms);
+    }
+    rc = bdb_llog_scdone_tran(thedb->bdb_env, sfunc ? lua_sfunc : lua_afunc, tran, NULL, 0, &bdberr);
+    if (rc) {
+        sc_errf(sc, "failed to log scdone, rc %d bdberr %d\n", rc, bdberr);
+        return SC_BDB_ERROR;
+    }
+    return 0;
 }
 
-#define do_lua_func(sc, rc, pfx)                                               \
-    do {                                                                       \
-        int bdberr;                                                            \
-        if (sc->kind == SC_ADD_SFUNC || sc->kind == SC_ADD_AFUNC) {            \
-            logmsg(LOGMSG_DEBUG, "%s -- adding lua sql func:%s\n", __func__,   \
-                   sc->spname);                                                \
-            bdb_llmeta_add_lua_##pfx##func(sc->spname, &sc->lua_func_flags,    \
-                                           &bdberr);                           \
-        } else {                                                               \
-            logmsg(LOGMSG_DEBUG, "%s -- dropping lua sql func:%s\n", __func__, \
-                   sc->spname);                                                \
-            bdb_llmeta_del_lua_##pfx##func(sc->spname, &bdberr);               \
-        }                                                                      \
-        if (sc->finalize) {                                                    \
-            rc = finalize_lua_##pfx##func(sc);                                 \
-        } else                                                                 \
-            rc = SC_COMMIT_PENDING;                                            \
-    } while (0)
+/* No schema change transaction to join (not osql): run in one of our own. */
+static int lua_func_change(struct schema_change_type *sc, struct ireq *iq)
+{
+    tran_type *ltran = NULL;
+    tran_type *tran;
+    int rc;
+
+    if ((rc = trans_start_logical_sc(iq, &ltran)) != 0) {
+        sc_errf(sc, "failed to start logical transaction, rc %d\n", rc);
+        return SC_FAILED_TRANSACTION;
+    }
+    bdb_ltran_get_schema_lock(ltran);
+    if ((tran = bdb_get_physical_tran(ltran)) == NULL) {
+        trans_abort(iq, ltran);
+        sc_errf(sc, "failed to get physical transaction\n");
+        return SC_FAILED_TRANSACTION;
+    }
+
+    rc = lua_func_change_tran(sc, tran);
+    if (rc == 0 && (rc = trans_commit(iq, ltran, gbl_myhostname)) != 0)
+        sc_errf(sc, "failed to commit, rc %d\n", rc);
+    else if (rc)
+        trans_abort(iq, ltran);
+
+    if (rc && sc->already_finalized) {
+        /* back to what llmeta has */
+        if (IS_SFUNC(sc))
+            reload_lua_sfuncs(NULL);
+        else
+            reload_lua_afuncs(NULL);
+    }
+    return rc ? SC_FAILED_TRANSACTION : 0;
+}
+
+/* Osql: in the transaction's schema change tran, which commits with it. */
+int finalize_lua_func(struct schema_change_type *sc)
+{
+    if (sc->iq == NULL || sc->iq->sc_tran == NULL) {
+        logmsg(LOGMSG_ERROR, "%s: no schema change transaction for lua function %s\n", __func__, sc->spname);
+        return SC_INTERNAL_ERROR;
+    }
+    return lua_func_change_tran(sc, sc->iq->sc_tran);
+}
+
+/* Nothing is written here: an async schema change runs this in its own
+ * thread, without the osql transaction.  finalize_lua_func() does the work. */
+static int do_lua_func(struct schema_change_type *sc, struct ireq *iq)
+{
+    if (!sc->finalize)
+        return SC_COMMIT_PENDING;
+    wrlock_schema_lk();
+    int rc = lua_func_change(sc, iq);
+    unlock_schema_lk();
+    return rc;
+}
 
 int do_lua_sfunc(struct schema_change_type *sc, struct ireq * iq)
 {
-    int rc = 0;
     char *tbl = 0;
     if (sc->kind != SC_ADD_SFUNC && (lua_sfunc_used(sc->spname, &tbl))) {
         char errmsg[64] = {0};
@@ -844,17 +932,10 @@ int do_lua_sfunc(struct schema_change_type *sc, struct ireq * iq)
 
         return SC_FUNC_IN_USE;
     }
-    wrlock_schema_lk();
-    do_lua_func(sc, rc, s);
-    unlock_schema_lk();
-    return rc;
+    return do_lua_func(sc, iq);
 }
 
-int do_lua_afunc(struct schema_change_type *sc, struct ireq *unused)
+int do_lua_afunc(struct schema_change_type *sc, struct ireq *iq)
 {
-    int rc;
-    wrlock_schema_lk();
-    do_lua_func(sc, rc, a);
-    unlock_schema_lk();
-    return rc;
+    return do_lua_func(sc, iq);
 }

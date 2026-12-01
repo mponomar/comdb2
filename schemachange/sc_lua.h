@@ -33,10 +33,9 @@ int finalize_default_cons(struct schema_change_type *sc);
 int do_lua_sfunc(struct schema_change_type *, struct ireq *iq);
 int do_lua_afunc(struct schema_change_type *, struct ireq *iq);
 
-int reload_lua_sfuncs();
-int reload_lua_afuncs();
+int reload_lua_sfuncs(tran_type *tran);
+int reload_lua_afuncs(tran_type *tran);
 
-int finalize_lua_sfunc(struct schema_change_type *unused);
-int finalize_lua_afunc(struct schema_change_type *unused);
+int finalize_lua_func(struct schema_change_type *sc);
 
 #endif

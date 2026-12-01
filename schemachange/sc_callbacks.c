@@ -1291,14 +1291,24 @@ static int scdone_genid48(const char tablename[], void *arg, scdone_t type)
     return 0;
 }
 
-static int scdone_lua_sfunc(const char tablename[], void *arg, scdone_t type)
+/* llmeta changed in the transaction that logged this scdone: read it with
+ * replication's locker, as the other callbacks do */
+static int scdone_lua_func(const char tablename[], void *arg, scdone_t type)
 {
-    return reload_lua_sfuncs();
-}
+    tran_type *tran;
+    uint32_t lid = 0;
+    int bdberr = 0;
+    int rc;
 
-static int scdone_lua_afunc(const char tablename[], void *arg, scdone_t type)
-{
-    return reload_lua_afuncs();
+    tran = _tran(&lid, &bdberr, __func__, __LINE__);
+    if (!tran)
+        return bdberr;
+
+    rc = type == lua_sfunc ? reload_lua_sfuncs(tran) : reload_lua_afuncs(tran);
+
+    _untran(tran, lid);
+
+    return rc;
 }
 
 static int scdone_rename_table(const char tablename[], void *arg, scdone_t type)
@@ -1406,7 +1416,7 @@ int (*SCDONE_CALLBACKS[])(const char *, void *, scdone_t) = {
     &scdone_rowlocks,      &scdone_rowlocks,       &scdone_rowlocks,
     &scdone_views,         &scdone_llmeta_queue,   &scdone_llmeta_queue,
     &scdone_llmeta_queue,  &scdone_genid48,        &scdone_genid48,
-    &scdone_lua_sfunc,     &scdone_lua_afunc,      &scdone_rename_table,
+    &scdone_lua_func,      &scdone_lua_func,       &scdone_rename_table,
     &scdone_change_stripe, &scdone_user_view,      &scdone_queue_file,
     &scdone_queue_file,    &scdone_rename_table,   &scdone_alias,
     &scdone_default_cons};

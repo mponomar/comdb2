@@ -789,10 +789,10 @@ struct {
     {0, 0, NULL, NULL, do_show_sp, NULL},
     {0, 0, NULL, NULL, perform_trigger_update, finalize_trigger},
     {0, 0, NULL, NULL, perform_trigger_update, finalize_trigger},
-    {0, 0, NULL, NULL, do_lua_sfunc, finalize_lua_sfunc},
-    {0, 0, NULL, NULL, do_lua_sfunc, finalize_lua_sfunc},
-    {0, 0, NULL, NULL, do_lua_afunc, finalize_lua_afunc},
-    {0, 0, NULL, NULL, do_lua_afunc, finalize_lua_afunc},
+    {0, 0, NULL, NULL, do_lua_sfunc, finalize_lua_func},
+    {0, 0, NULL, NULL, do_lua_sfunc, finalize_lua_func},
+    {0, 0, NULL, NULL, do_lua_afunc, finalize_lua_func},
+    {0, 0, NULL, NULL, do_lua_afunc, finalize_lua_func},
     {0, 0, NULL, NULL, do_upgrade_table, finalize_upgrade_table},
     {0, 0, NULL, NULL, do_upgrade_table, finalize_upgrade_table},
     {1, drop, do_drop_table, finalize_drop_table, NULL, NULL},
@@ -2328,7 +2328,15 @@ int backout_schema_changes(struct ireq *iq, tran_type *tran)
         while (s->logical_livesc) {
             poll(NULL, 0, 100);
         }
-        if (s->kind == SC_ADDTABLE) {
+        if (IS_SFUNC(s) || IS_AFUNC(s)) {
+            /* finalize reloaded the list with the aborted llmeta change */
+            if (s->already_finalized) {
+                if (IS_SFUNC(s))
+                    reload_lua_sfuncs(tran);
+                else
+                    reload_lua_afuncs(tran);
+            }
+        } else if (s->kind == SC_ADDTABLE) {
             /* drop the new table's reverse constraints before abort cleanup frees it */
             if (s->newdb)
                 unlink_reverse_constraints(s->newdb);

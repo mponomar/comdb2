@@ -258,6 +258,56 @@ fi
 live lua_func_new_master "" "$LUAF"$'\n'"$LUAFN" "select T_f(1) as v" "ERR no such function"
 live lua_func_drop_master "$LUAF"$'\n'"$LUAFN" "drop lua scalar function T_f" "select T_f(1) as v" "(v=2.000000)"
 unset SNAP_SQL
+
+# scdone_window <case> <setup> <change> <query> <expected>: the master pauses
+# the change (a lua function create or drop) after it changed llmeta and
+# before it logged its scdone.  A snapshot on a replicant starts in the
+# pause, and runs <query> after the change committed: it sees the functions
+# as of its start, without the change.  Logged in a later transaction of its
+# own, the scdone made the replicant re-read the functions as of the start
+# of the snapshot, which had the llmeta change.  On the master the pause
+# holds the schema lock, so a snapshot cannot start in it: replicants only.
+scdone_window() {
+    local name=$1
+    new_table
+    local setup=${2//T/$T} change=${3//T/$T} q=${4//T/$T}
+    run_lines "$setup"
+    local master=$($SQL --tabs "select host from comdb2_cluster where is_master = 'Y'")
+    local replicant=$($SQL --tabs "select host from comdb2_cluster where is_master = 'N' limit 1")
+    local MSQL="cdb2sql ${CDB2_OPTIONS} ${dbname} --host $master"
+    $MSQL "put tunable test_lua_func_scdone_pause_ms 6000" >/dev/null || { echo "FAIL: cannot set the pause"; exit 1; }
+    $SQL "$change" > out.window_change_$name 2>&1 &
+    local cpid=$!
+    sleep 2
+    local fifo=$(mktemp -u)
+    mkfifo $fifo
+    cdb2sql ${CDB2_OPTIONS} ${dbname} --host $replicant - < $fifo > out.window_$name 2>&1 &
+    local pid=$!
+    exec 3> $fifo
+    echo "begin" >&3
+    echo "select count(*) from $T" >&3
+    wait $cpid
+    local crc=$?
+    sleep 1
+    echo "select 'last' as last" >&3
+    echo "$q" >&3
+    echo "commit" >&3
+    exec 3>&-
+    wait $pid
+    rm -f $fifo
+    $MSQL "put tunable test_lua_func_scdone_pause_ms 0" >/dev/null
+    if [[ $crc -ne 0 ]]; then
+        echo "FAIL: window_$name: the change failed:"
+        cat out.window_change_$name
+        failed=1
+        return
+    fi
+    check window_$name "$(cat out.window_$name)" "$5"
+}
+if [[ -n "${CLUSTER}" ]]; then
+    scdone_window lua_func_new "$LUAF" "$LUAFN" "select T_f(1) as v" "ERR no such function"
+    scdone_window lua_func_drop "$LUAF"$'\n'"$LUAFN" "drop lua scalar function T_f" "select T_f(1) as v" "(v=2.000000)"
+fi
 # the transaction cannot write a table as it was before a schema change
 live write_old_table "" "rebuild T" "insert into T values(9,9)" "ERR was schema changed"
 # "delfiles" removes the old files of a table, which the snapshot needs: a
