@@ -1668,8 +1668,8 @@ void create_partials(
     std::list<std::string> support_files;
     std::set<std::string> table_names;
     std::set<std::string> queue_names;
-    bool nonames;
-    bool has_cluster_info;
+    bool nonames = false;
+    bool has_cluster_info = false;
     std::list<std::string> dbdir_files;
     std::string abspath;
 
