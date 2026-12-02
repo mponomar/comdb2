@@ -6184,6 +6184,7 @@ int bdb_set_sc_seed(bdb_state_type *bdb_state, tran_type *tran,
 {
     int rc;
     int started_our_own_transaction = 0;
+    int retries = 0;
     char key[LLMETA_IXLEN] = {0};
     struct llmeta_schema_change_type schema_change;
     uint8_t *p_buf = (uint8_t *)key, *p_buf_end = (p_buf + LLMETA_IXLEN);
@@ -6193,9 +6194,10 @@ int bdb_set_sc_seed(bdb_state_type *bdb_state, tran_type *tran,
     *(unsigned long long *)data_buf = genid;
     *(unsigned int *)(data_buf + sizeof(unsigned long long)) = htonl(host);
 
+retry:
     *bdberr = BDBERR_NOERROR;
 
-    if (tran == NULL) {
+    if (tran == NULL || started_our_own_transaction) {
         started_our_own_transaction = 1;
         tran = bdb_tran_begin(llmeta_bdb_state->parent, NULL, bdberr);
         if (tran == NULL) {
@@ -6239,10 +6241,24 @@ done:
         if (rc == 0)
             rc = bdb_tran_commit(llmeta_bdb_state->parent, tran, bdberr);
         else {
-            int arc;
-            arc = bdb_tran_abort(llmeta_bdb_state->parent, tran, bdberr);
-            if (arc)
+            /* The shards of a time partition start their schema changes together and write llmeta at
+               the same time, so this can be the deadlock victim (seen in sc_timepart_logicalsc): retry,
+               as bdb_set_sc_start_lsn does.  A seed that isn't saved can't be resumed after a master
+               swing.  Abort with our own bdberr so the caller sees the real error. */
+            int deadlock = (*bdberr == BDBERR_DEADLOCK);
+            int abdberr, arc;
+            arc = bdb_tran_abort(llmeta_bdb_state->parent, tran, &abdberr);
+            if (arc) {
                 rc = arc;
+                *bdberr = abdberr;
+            } else if (deadlock && ++retries < gbl_maxretries) {
+                int dp = gbl_llmeta_deadlock_poll;
+                if (dp > 1)
+                    poll(NULL, 0, rand() % dp);
+                goto retry;
+            } else if (deadlock) {
+                logmsg(LOGMSG_ERROR, "%s: too much contention, %d retries\n", __func__, retries);
+            }
         }
     }
     return rc;
