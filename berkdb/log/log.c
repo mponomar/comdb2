@@ -23,6 +23,7 @@ static const char revid[] = "$Id: log.c,v 11.133 2003/09/13 19:20:37 bostic Exp 
 #include "dbinc/crypto.h"
 #include "dbinc/hmac.h"
 #include "dbinc/log.h"
+#include "dbinc/mp.h"
 #include "dbinc/db_swap.h"
 #include "dbinc/txn.h"
 #include <logmsg.h>
@@ -1252,8 +1253,11 @@ __log_vtruncate(dbenv, lsn, ckplsn, trunclsn)
 
 err:	R_UNLOCK(dbenv, &dblp->reginfo);
 	Pthread_rwlock_unlock(&dbenv->loglk);
-	if (ret == 0)
+	if (ret == 0) {
 		__lc_cache_clear(dbenv);
+		/* LSNs past the truncation point will be reused. */
+		__memp_reset_lsn(dbenv);
+	}
 	return (ret);
 }
 
