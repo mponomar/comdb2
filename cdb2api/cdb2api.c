@@ -4582,6 +4582,10 @@ static int wait_for_write(COMDB2BUF *sb, cdb2_hndl_tp *hndl, cdb2_hndl_tp *event
         return -1;
 
     while (1) {
+        /* cdb2buf_rd_pending counts bytes already in the buffer (read ahead or pushed back), not
+         * only bytes SSL has decrypted.  If any are there, read them as a heartbeat before polling:
+         * poll can't see them, so without SSL they used to sit unread while we waited on the
+         * socket.  Plain connections now behave the way SSL ones always did. */
         if (!cdb2buf_rd_pending(sb)) {
             struct pollfd p = {.fd = fd, .events = POLLIN | POLLOUT};
             int rc = poll(&p, 1, hndl->socket_timeout);
