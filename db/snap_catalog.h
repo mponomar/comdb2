@@ -110,6 +110,10 @@ int snap_catalog_table_unavailable(const struct dbtable *db);
 
 void snap_catalog_free(struct snap_catalog **cat);
 
+/* At exit, before the environment closes: close the files of every old table
+ * that a snapshot still holds */
+void snap_catalog_close_all(void);
+
 /* A tran that reads llmeta as clnt should see it: as of the start LSN of its
  * snapshot, or the current llmeta (tran NULL) when clnt is not in one.  For
  * what is read from llmeta outside the catalog, such as the source of a

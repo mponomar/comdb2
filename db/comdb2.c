@@ -1619,6 +1619,7 @@ void free_view_hash(hash_t *view_hash)
 static void finish_clean()
 {
     struct catalog *cat = get_system_catalog();
+    snap_catalog_close_all(); /* the old tables of the snapshots still open */
     int rc = backend_close(thedb);
     if (rc != 0) {
         logmsg(LOGMSG_ERROR, "error backend_close() rc %d\n", rc);
@@ -1812,6 +1813,7 @@ void clean_exit(void)
         logmsg(LOGMSG_USER, "Created database %s.\n", thedb->envname);
     }
 
+    snap_catalog_close_all(); /* the old tables of the snapshots still open */
     int rc = backend_close(thedb);
     if (rc != 0) {
         logmsg(LOGMSG_ERROR, "error backend_close() rc %d\n", rc);

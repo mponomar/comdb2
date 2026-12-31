@@ -107,6 +107,7 @@ struct snap_table {
     int dbopen_gen;
     struct dbtable *db;
     int refs;
+    int listed; /* on snap_tables: not unavailable_table() */
 };
 
 /* What a snapshot sees under name in place of the current table of that
@@ -498,7 +499,7 @@ static struct snap_table *get_old_table(tran_type *tran, const struct catalog_ta
 
     Pthread_mutex_lock(&snap_tables_lk);
     for (st = snap_tables; st; st = st->next) {
-        if (strcasecmp(st->name, name) == 0 && st->dbopen_gen == dbopen_gen &&
+        if (st->db->handle && strcasecmp(st->name, name) == 0 && st->dbopen_gen == dbopen_gen &&
             same_table(tran, st->db, alias, csc2) == 1) {
             st->refs++;
             break;
@@ -516,6 +517,7 @@ static struct snap_table *get_old_table(tran_type *tran, const struct catalog_ta
     st->dbopen_gen = dbopen_gen;
     st->db = db;
     st->refs = 1;
+    st->listed = 1;
 
     Pthread_mutex_lock(&snap_tables_lk);
     st->next = snap_tables;
@@ -537,7 +539,7 @@ static void put_old_table(struct snap_table *st)
         Pthread_mutex_unlock(&snap_tables_lk);
         return;
     }
-    if (st->db->handle) { /* not unavailable_table(): on the list */
+    if (st->listed) {
         for (p = &snap_tables; *p != st; p = &(*p)->next)
             ;
         *p = st->next;
@@ -547,6 +549,22 @@ static void put_old_table(struct snap_table *st)
     close_old_table(st->db);
     free(st->name);
     free(st);
+}
+
+/* A client that is still in a snapshot at exit holds its old tables open, and
+ * the environment does not close with them open.  The sql threads are stopped:
+ * close their files now, and leave the tables for put_old_table(), which skips
+ * a table without files. */
+void snap_catalog_close_all(void)
+{
+    Pthread_mutex_lock(&snap_tables_lk);
+    for (struct snap_table *st = snap_tables; st; st = st->next) {
+        if (st->db->handle) {
+            bdb_close_snapshot(st->db->handle);
+            st->db->handle = NULL;
+        }
+    }
+    Pthread_mutex_unlock(&snap_tables_lk);
 }
 
 static void ref_old_table(struct snap_table *st)
