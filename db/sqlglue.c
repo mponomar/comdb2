@@ -8965,6 +8965,19 @@ static int sqlite3LockStmtTables_int(sqlite3_stmt *pStmt, int after_recovery)
                 sqlite3_mutex_leave(sqlite3_db_mutex(p->db));
                 return SQLITE_SCHEMA;
             }
+            /* The transaction wrote the table before the schema change: an
+             * old table has no shadows (see sqlite3BtreeCursor_cursor()), so
+             * a read would miss its own writes.  It cannot commit anyway: its
+             * writes name the table version that the schema change replaced,
+             * a verify error (see process_local_shadtbl_usedb()). */
+            if (osql_get_shadow_bydb(clnt, db)) {
+                sqlite3_mutex_enter(sqlite3_db_mutex(p->db));
+                sqlite3VdbeError(p, "table \"%s\" was schema changed after this transaction wrote it", db->tablename);
+                sqlite3VdbeTransferError(p);
+                sqlite3MakeSureDbHasErr(p->db, SQLITE_OK);
+                sqlite3_mutex_leave(sqlite3_db_mutex(p->db));
+                return SQLITE_SCHEMA;
+            }
             if (!after_recovery)
                 db->nsql++;
             reqlog_add_table(thrman_get_reqlogger(thrman_self()), db->tablename);

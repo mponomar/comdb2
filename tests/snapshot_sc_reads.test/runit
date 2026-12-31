@@ -310,6 +310,32 @@ if [[ -n "${CLUSTER}" ]]; then
 fi
 # the transaction cannot write a table as it was before a schema change
 live write_old_table "" "rebuild T" "insert into T values(9,9)" "ERR was schema changed"
+# own_write <case> <write> <proof> <expected proof> <change> [<expected>]:
+# the transaction writes T and reads its write (<proof>), the change
+# commits, and the transaction reads T again.  A read of T as it was before
+# a schema change has none of the writes of the transaction, so it fails;
+# the commit would fail too.  With <expected>, the change leaves T as it was
+# and the read sees the write.
+OWN="ERR schema changed after this transaction wrote it"
+own_write() {
+    local name=$1 w=$2 proof=$3 want=$4 change=$5 exp=${6:-$OWN}
+    live own_write_$name "" "$change" "$proof" "$exp" "$w"$'\n'"$proof"
+    if ! grep -qx "$want" out.own_write_$name; then
+        echo "FAIL: own_write_$name: the transaction did not read its write before the change:"
+        cat out.own_write_$name
+        failed=1
+    fi
+}
+CNT="select count(*) as mine from T"
+J2="select j as mine from T where i = 2"
+own_write insert "insert into T values(4,4)" "$CNT" "(mine=4)" "rebuild T"
+own_write update "update T set j = 20 where i = 2" "$J2" "(mine=20)" "rebuild T"
+own_write delete "delete from T where i = 2" "$CNT" "(mine=2)" "rebuild T"
+own_write insert_add_column "insert into T values(4,4)" "$CNT" "(mine=4)" "alter table T add k int"
+own_write insert_truncate "insert into T values(4,4)" "$CNT" "(mine=4)" "truncate table T"
+own_write insert_drop "insert into T values(4,4)" "$CNT" "(mine=4)" "drop table T"
+own_write insert_rename "insert into T values(4,4)" "$CNT" "(mine=4)" "alter table T rename to T_r"
+own_write insert_unrelated "insert into T values(4,4)" "$CNT" "(mine=4)" "create table T_other(i int)" "(mine=4)"
 # "delfiles" removes the old files of a table, which the snapshot needs: a
 # statement that reads the table fails (the schema change history plays no
 # part), and the other tables of the snapshot are still as of its start
