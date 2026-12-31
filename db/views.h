@@ -246,6 +246,14 @@ const char *timepart_views_sqlalias(timepart_views_t *views,
                                     const char *tablename);
 
 /**
+ * Return the name of the time partition in the view set that has table
+ * tblname as a shard, or NULL if none does.  Unlocked: for a view set of
+ * one's own, like a snapshot's.
+ *
+ */
+const char *timepart_views_shard_of(timepart_views_t *views, const char *tblname);
+
+/**
  * Serialize in-memory view repository into a CSON string
  *
  */

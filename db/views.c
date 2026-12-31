@@ -612,6 +612,17 @@ const char *timepart_views_sqlalias(timepart_views_t *views,
     return view->shards[0].tblname;
 }
 
+const char *timepart_views_shard_of(timepart_views_t *views, const char *tblname)
+{
+    int indx;
+    timepart_view_t *view;
+
+    if (!views || !tblname)
+        return NULL;
+    view = _check_shard_collision(views, tblname, &indx, _CHECK_ALL_SHARDS);
+    return view ? view->name : NULL;
+}
+
 /**
  * Delete the oldest shard
  *

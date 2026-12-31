@@ -45,6 +45,7 @@
 #include "comdb2systbl.h"
 #include "comdb2systblInt.h"
 #include "views.h"
+#include "snap_catalog.h"
 #include "timepart_systable.h"
 #include "ezsystables.h"
 
@@ -88,7 +89,7 @@ static int collect_columns(void **pd, int *pn)
         for (colid = 0; colid < pDb->schema->nmembers; ++colid) {
             pField = &pDb->schema->member[colid];
             p = &data[ncols];
-            p->tablename = strdup(pDb->timepartition_name ? pDb->timepartition_name : pDb->tablename);
+            p->tablename = strdup(snap_catalog_partition_or_table_name(pDb));
             p->columnname = strdup(pField->name);
             p->type = strdup(csc2type(pField));
             p->size = pField->len;

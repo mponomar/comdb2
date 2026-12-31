@@ -196,6 +196,51 @@ live sys_timepartitions_drop new_partition "drop table T" "$SYSTP" "(name='T')"
 live sys_timepartitions_new new_partition "create table T_new(a int) $PART" "$SYSTP" "(name='T')"
 live partition_info_drop new_partition "drop table T" "select partition_info('T', 'tables') is not null as x" "(x=1)"
 
+# same_names <case> <make partition> <change>: the snapshot lists the same
+# tables and columns before and after the change: the partition, and no
+# shard, as of its start (every table of the cases has column a)
+NAMES="select tablename from comdb2_tables order by tablename
+select tablename from comdb2_columns where columnname = 'a' order by tablename"
+same_names() {
+    local name=$1
+    $2
+    local change=${3//T/$T}
+    local fifo=$(mktemp -u)
+    mkfifo $fifo
+    $SQL - < $fifo > out.names_$name 2>&1 &
+    local pid=$!
+    exec 3> $fifo
+    echo "begin" >&3
+    echo "select count(*) from $T" >&3
+    echo "select 'before' as mark" >&3
+    echo "$NAMES" >&3
+    sleep 2
+    run_lines "$change"
+    echo "select 'after' as mark" >&3
+    echo "$NAMES" >&3
+    echo "commit" >&3
+    exec 3>&-
+    wait $pid
+    rm -f $fifo
+    local out=$(cat out.names_$name)
+    local before=$(sed -n "/^(mark='before')$/,/^(mark='after')$/p" <<< "$out" | sed '1,2d;$d' | grep -v "^\[select 'after'")
+    local after=$(sed -n "/^(mark='after')$/,\$p" <<< "$out" | sed '1,2d' | grep -v '^\[commit\]')
+    if grep -q "failed with" <<< "$out" || [[ -z "$before" || "$before" != "$after" ]] ||
+        [[ $(grep -cx "(tablename='$T')" <<< "$before") -ne 2 ]]; then
+        echo "FAIL: names_$name: the names changed:"
+        echo "$out"
+        failed=1
+    fi
+}
+
+same_names rollout new_partition "INCR 3"
+same_names rollout_alias new_alias_partition "INCR 3"
+same_names rollout_twice new_partition $'INCR 3\nINCR 4'
+same_names drop new_partition "drop table T"
+same_names merge_partition new_alias_partition "alter table T partitioned by none"
+same_names partition_table new_table "alter table T $PART"
+same_names partition_table_rollout new_table "alter table T $PART"$'\nINCR 2'
+
 asof rollout new_partition "INCR 3" "$SEL" "$ROWS"
 asof rollout_recache new_partition $'INCR 3\n'"$RC" "$SEL" "$ROWS"
 asof rollout_twice new_partition $'INCR 3\nINCR 4' "$SEL" "$ROWS"

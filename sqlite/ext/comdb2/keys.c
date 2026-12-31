@@ -45,6 +45,7 @@
 #include "comdb2systbl.h"
 #include "comdb2systblInt.h"
 #include "views.h"
+#include "snap_catalog.h"
 #include "timepart_systable.h"
 #include "ezsystables.h"
 
@@ -79,7 +80,7 @@ static int collect_keys(void **pd, int *pn)
             pSchema = pDb->ixschema[ixid];
             data = realloc(data, sizeof(struct systable_key) * (ncols + 1));
             p = &data[ncols];
-            p->table = strdup(pDb->timepartition_name ? pDb->timepartition_name : pDb->tablename);
+            p->table = strdup(snap_catalog_partition_or_table_name(pDb));
             p->key = strdup(pSchema->csctag);
             p->keynum = pSchema->ixnum;
             p->unique = YESNO(!(pSchema->flags & SCHEMA_DUP));

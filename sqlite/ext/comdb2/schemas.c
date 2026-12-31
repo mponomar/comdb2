@@ -38,6 +38,7 @@
 #include "comdb2.h"
 #include "comdb2systblInt.h"
 #include "views.h"
+#include "snap_catalog.h"
 #include "ezsystables.h"
 
 struct systable_schema {
@@ -61,7 +62,7 @@ static int collect_schemas(void **pd, int *pn)
 
     for (; comdb2_next_allowed_table(&tableid) == SQLITE_OK && tableid < ntables; ++tableid) {
         struct dbtable *pDb = comdb2_get_dbtable_or_shard0(tableid);
-        const char *name = pDb->timepartition_name ? pDb->timepartition_name : pDb->tablename;
+        const char *name = snap_catalog_partition_or_table_name(pDb);
 
         if (!name)
             continue;

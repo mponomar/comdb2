@@ -101,6 +101,16 @@ int snap_catalog_find_view(const char *name, struct dbview **view);
  * on this thread into the listc_t funcs: 0 if it sees the current ones */
 int snap_catalog_lua_funcs(int aggregate, void *funcs);
 
+/* The name of the time partition that table db is a shard of, as the
+ * snapshot of the current sql thread sees it (db->timepartition_name if it
+ * sees the current partitions); NULL: none.  Valid until its next statement
+ * builds the catalog again. */
+const char *snap_catalog_timepartition_name(const struct dbtable *db);
+
+/* The partition that db is a shard of (snap_catalog_timepartition_name()),
+ * else the name of db */
+const char *snap_catalog_partition_or_table_name(const struct dbtable *db);
+
 /* 1 if db is a table as a snapshot saw it before a schema change */
 int snap_catalog_is_old_table(const struct dbtable *db);
 

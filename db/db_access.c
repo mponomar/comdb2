@@ -21,6 +21,7 @@
 #include "bdb_access.h"
 #include "sql_stmt_cache.h"
 #include "views.h"
+#include "snap_catalog.h"
 #include "debug_switches.h"
 
 int gbl_check_access_controls;
@@ -322,8 +323,7 @@ int access_control_check_sql_write(struct BtCursor *pCur,
     const char *table_name = NULL;
 
     if (pCur && pCur->db)
-        table_name = pCur->db->timepartition_name ? pCur->db->timepartition_name
-                                                  : pCur->db->tablename;
+        table_name = snap_catalog_partition_or_table_name(pCur->db);
 
     /* For remote cursors (no local db), skip local access checks */
     if (!table_name)
@@ -390,8 +390,7 @@ int access_control_check_sql_read(struct BtCursor *pCur, struct sql_thread *thd,
     const char *table_name = NULL;
 
     if (pCur && pCur->db)
-        table_name = pCur->db->timepartition_name ? pCur->db->timepartition_name
-                                                  : pCur->db->tablename;
+        table_name = snap_catalog_partition_or_table_name(pCur->db);
     else if (rscName)
         table_name = rscName;
 

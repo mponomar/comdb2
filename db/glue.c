@@ -6513,7 +6513,7 @@ int comdb2_next_allowed_table(sqlite3_int64 *tabId)
     while (*tabId < cat->num_dbs) {
         pDb = cat->dbs[*tabId];
         /* lets skip shard names, and undecided 2pc ddl tables as sqlite_master does */
-        if (!pDb->timepartition_name && !disttxn_ddl_table_pending(pDb->tablename)) {
+        if (!snap_catalog_timepartition_name(pDb) && !disttxn_ddl_table_pending(pDb->tablename)) {
             tablename = pDb->tablename;
             rc = bdb_check_user_tbl_access(thedb->bdb_env,
                                            thd->clnt->current_user.name,

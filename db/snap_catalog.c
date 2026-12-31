@@ -1065,6 +1065,27 @@ int snap_catalog_lua_funcs(int aggregate, void *funcs)
     return 1;
 }
 
+const char *snap_catalog_timepartition_name(const struct dbtable *db)
+{
+    struct catalog *cat = snap_catalog_current();
+    if (cat == NULL)
+        return db->timepartition_name;
+    /* the shards as of the start LSN: an old table is no shard of a current
+     * partition, and a current table may have been a shard then and not now,
+     * or the other way around.  A truncate partition made from an existing
+     * table names that table after its first shard in sql. */
+    const char *name = timepart_views_shard_of(cat->timepart_views, db->tablename);
+    if (name == NULL && db->sqlaliasname)
+        name = timepart_views_shard_of(cat->timepart_views, db->sqlaliasname);
+    return name;
+}
+
+const char *snap_catalog_partition_or_table_name(const struct dbtable *db)
+{
+    const char *name = snap_catalog_timepartition_name(db);
+    return name ? name : db->tablename;
+}
+
 int snap_catalog_is_old_table(const struct dbtable *db)
 {
     return db->tag_tablename != NULL;
